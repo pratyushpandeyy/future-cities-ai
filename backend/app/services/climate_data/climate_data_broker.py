@@ -6,6 +6,7 @@ from app.models.schemas import (
     ClimateRasterSample,
 )
 from app.services.climate_data.climate_raster_service import sample_demo_grid
+from app.services.climate_data.broker import ClimateDataBroker as CloudFirstClimateDataBroker
 from app.services.climate_data.providers.base import ClimateDataRequest
 from app.services.climate_data.providers.local_worldclim import (
     LocalWorldClimProvider,
@@ -128,6 +129,7 @@ def sample_climate_data(
 
 def climate_data_broker_status() -> ClimateDataBrokerStatus:
     broker = ClimateDataBroker()
+    cloud_broker = CloudFirstClimateDataBroker()
     cache_directory = broker.cache.cache_dir
     cache_entry_count = (
         sum(1 for _ in cache_directory.glob("*.json"))
@@ -156,5 +158,14 @@ def climate_data_broker_status() -> ClimateDataBrokerStatus:
                     "Public NASA NEX-GDDP-CMIP6 monthly ensemble median COGs"
                 ),
             ),
+            *[
+                ClimateProviderStatus(
+                    name=str(provider_metadata["provider"]),
+                    kind=str(provider_metadata["mode"]),
+                    enabled=True,
+                    description=str(provider_metadata["dataset"]),
+                )
+                for provider_metadata in cloud_broker.metadata()["providers"]
+            ],
         ],
     )
