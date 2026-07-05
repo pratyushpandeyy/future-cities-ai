@@ -216,13 +216,11 @@ def get_location_baseline(location: str) -> dict[str, float | int | str]:
 
 
 def score_scenario(payload: ScenarioScoreRequest | ScenarioInput) -> ScenarioScoreResponse:
-    from app.services.climate_data.climate_data_broker import (
-        sample_climate_data,
-    )
     from app.services.feature_engineering import (
         build_climate_feature_vector,
-        representative_month,
     )
+    from app.services.evidence_package import build_evidence_package
+    from app.services.evidence.builder import build_evidence_summary
     from app.services.ml_inference import predict_climate_adjustments
     from app.services.spatial_resolution import resolve_spatial_context
 
@@ -245,23 +243,33 @@ def score_scenario(payload: ScenarioScoreRequest | ScenarioInput) -> ScenarioSco
         spatial=spatial,
     )
     model_prediction = predict_climate_adjustments(feature_vector)
-    raster_sample = sample_climate_data(
-        latitude=location.latitude,
-        longitude=location.longitude,
-        variable="tmax",
-        year=payload.year,
-        scenario=climate_scenario,
-        month=representative_month(payload.season, location.latitude),
-        model=payload.climateModel,
-        allow_demo_fallback=True,
-    )
 
-    return compute_scenario_score(
+    score = compute_scenario_score(
         payload,
         location,
         feature_vector=feature_vector,
         model_prediction=model_prediction,
-        raster_sample=raster_sample,
+    )
+    evidence_summary = build_evidence_summary(
+        feature_vector=feature_vector,
+        component_indices=score.component_indices,
+    )
+    ai_evidence_package = build_evidence_package(
+        location=location,
+        scenario=payload,
+        feature_vector=feature_vector,
+        score=score,
+        model_prediction=model_prediction,
+    )
+    ai_evidence_package["scientific_evidence"] = evidence_summary.model_dump()
+
+    return score.model_copy(
+        update={
+            "evidence_summary": evidence_summary,
+            "scientific_sources": evidence_summary.scientific_sources,
+            "confidence_notes": evidence_summary.confidence_notes,
+            "ai_evidence_package": ai_evidence_package,
+        },
     )
 
 
