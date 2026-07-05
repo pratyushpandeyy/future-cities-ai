@@ -94,15 +94,23 @@ class FeatureEngineeringTests(unittest.TestCase):
             ),
         )
 
-        self.assertEqual(result.feature_schema_version, "climate_features_v1")
+        self.assertEqual(result.feature_schema_version, "climate_features_v2")
         self.assertEqual(result.climate_region_type, "highland")
-        self.assertEqual(
-            result.features["heat_stress_index"].dataset_key,
-            "demo_heat_stress_grid_v0",
-        )
-        self.assertTrue(result.features["heat_stress_index"].is_fallback)
+        self.assertIsNone(result.features["heat_stress_index"].dataset_key)
+        self.assertGreaterEqual(result.features["heat_stress_index"].value, 0)
+        self.assertLessEqual(result.features["heat_stress_index"].value, 1)
         self.assertIn("relative_humidity_pct", result.fallback_feature_names)
         self.assertGreater(result.features["temperature_anomaly_c"].value, 2.0)
+        self.assertIn("climate", result.feature_categories)
+        self.assertIn("environment", result.feature_categories)
+        self.assertIn("socioeconomic", result.feature_categories)
+        self.assertIn("derived", result.feature_categories)
+        self.assertIn("wet_bulb_temperature_c", result.features)
+        self.assertIn("urban_heat_island_index", result.features)
+        self.assertEqual(
+            result.feature_metadata["wet_bulb_temperature_c"]["category"],
+            "derived",
+        )
 
 
 class DataPipelineRouteTests(unittest.TestCase):
@@ -125,7 +133,7 @@ class DataPipelineRouteTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["feature_schema_version"], "climate_features_v1")
+        self.assertEqual(response.json()["feature_schema_version"], "climate_features_v2")
 
     def test_dataset_endpoint_lists_registry(self) -> None:
         client = TestClient(app)
@@ -141,7 +149,7 @@ class DataPipelineRouteTests(unittest.TestCase):
             output_path="backend/data/models/climate_training_features_v2.json",
             row_count=1,
             location_count=1,
-            feature_schema_version="climate_features_v1",
+            feature_schema_version="climate_features_v2",
             training_source="harvested_feature_vectors_with_expert_rule_targets",
             fallback_row_count=0,
             real_data_row_count=1,
@@ -192,7 +200,7 @@ def build_climate_feature_vector_response():
         fallback_feature_names=[],
         data_completeness=1.0,
         confidence="high",
-        feature_schema_version="climate_features_v1",
+        feature_schema_version="climate_features_v2",
     )
 
 

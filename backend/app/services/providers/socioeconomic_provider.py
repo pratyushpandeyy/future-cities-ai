@@ -37,6 +37,7 @@ class SocioeconomicProvider:
                 confidence="medium" if built_up_available else "low",
                 fallback=not built_up_available,
                 raw_source=f"place-type prior: {place_type or 'unknown'}",
+                category="socioeconomic",
             ),
             "population_density_index": FeatureValue(
                 name="population_density_index",
@@ -48,6 +49,7 @@ class SocioeconomicProvider:
                 confidence="low",
                 fallback=True,
                 raw_source="Population density placeholder until GHSL ingestion is enabled",
+                category="socioeconomic",
             ),
             "infrastructure_proxy_index": FeatureValue(
                 name="infrastructure_proxy_index",
@@ -59,6 +61,7 @@ class SocioeconomicProvider:
                 confidence="low",
                 fallback=True,
                 raw_source="Infrastructure proxy placeholder",
+                category="socioeconomic",
             ),
             "healthcare_access_index": FeatureValue(
                 name="healthcare_access_index",
@@ -70,6 +73,7 @@ class SocioeconomicProvider:
                 confidence="low",
                 fallback=True,
                 raw_source="Healthcare access placeholder",
+                category="socioeconomic",
             ),
             "gdp_proxy_index": FeatureValue(
                 name="gdp_proxy_index",
@@ -81,8 +85,12 @@ class SocioeconomicProvider:
                 confidence="low",
                 fallback=True,
                 raw_source="GDP proxy placeholder",
+                category="socioeconomic",
             ),
         }
+        features["urbanization_index"] = features["urban_density_index"].model_copy_with_name(
+            "urbanization_index",
+        )
 
         return features
 
@@ -96,4 +104,3 @@ def infer_urban_density(place_type: str, city: str | None) -> float:
         return 0.62
 
     return 0.42
-

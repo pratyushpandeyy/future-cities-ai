@@ -32,6 +32,7 @@ class EnvironmentProvider:
                 fallback=False,
                 raw_source=context.land_cover.source_url,
                 metadata={"category": context.land_cover.category},
+                category="environment",
             )
 
         vegetation_value = (
@@ -61,6 +62,10 @@ class EnvironmentProvider:
                 if context.green_cover_proxy is not None
                 else f"{climate_region_type} vegetation prior"
             ),
+            category="environment",
+        )
+        features["ndvi_proxy_index"] = features["vegetation_index"].model_copy_with_name(
+            "ndvi_proxy_index",
         )
 
         features["built_up_proxy"] = FeatureValue(
@@ -81,6 +86,10 @@ class EnvironmentProvider:
             confidence="medium" if context.built_up_proxy is not None else "low",
             fallback=context.built_up_proxy is None,
             raw_source="WorldCover built-up class proxy",
+            category="environment",
+        )
+        features["urban_footprint_index"] = features["built_up_proxy"].model_copy_with_name(
+            "urban_footprint_index",
         )
 
         features["coastal_exposure_index"] = FeatureValue(
@@ -93,6 +102,7 @@ class EnvironmentProvider:
             confidence="low",
             fallback=True,
             raw_source=f"{climate_region_type} coastal-exposure prior",
+            category="environment",
         )
 
         features["elevation_m"] = FeatureValue(
@@ -113,6 +123,7 @@ class EnvironmentProvider:
                 if context.elevation
                 else f"{climate_region_type} elevation prior"
             ),
+            category="environment",
         )
 
         features["slope_index"] = FeatureValue(
@@ -125,7 +136,7 @@ class EnvironmentProvider:
             confidence="low",
             fallback=True,
             raw_source="Slope proxy placeholder until DEM neighborhood sampling is enabled",
+            category="environment",
         )
 
         return features
-
