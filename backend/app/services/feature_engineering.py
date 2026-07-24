@@ -21,7 +21,7 @@ from app.services.providers.feature_provider import (
 from app.services.spatial_resolution import resolve_spatial_context
 
 
-FEATURE_SCHEMA_VERSION = "climate_features_v1"
+FEATURE_SCHEMA_VERSION = "climate_features_v2"
 
 REGION_DEFAULTS = {
     "tropical_humid": {
@@ -101,6 +101,8 @@ def build_climate_feature_vector(
         warming_factor=warming_factor,
     )
     provider_features = feature_package.by_name()
+    feature_categories = feature_package.feature_categories()
+    category_by_name = feature_package.category_by_name()
     future_tmax = provider_features.get("future_monthly_tmax_c")
     future_tmin = provider_features.get("future_monthly_tmin_c")
     future_precipitation = provider_features.get("future_monthly_precipitation_mm")
@@ -219,6 +221,11 @@ def build_climate_feature_vector(
     )
     if future_humidity:
         features["relative_humidity_pct"] = future_humidity.to_engineered_feature()
+
+    for name, feature in provider_features.items():
+        if name not in features:
+            features[name] = feature.to_engineered_feature()
+
     fallback_feature_names = [
         name for name, feature in features.items() if feature.is_fallback
     ]
@@ -245,6 +252,8 @@ def build_climate_feature_vector(
         data_completeness=completeness,
         confidence=feature_confidence(completeness, spatial.confidence),
         feature_schema_version=FEATURE_SCHEMA_VERSION,
+        feature_metadata=build_feature_metadata(provider_features, category_by_name),
+        feature_categories=feature_categories,
     )
 
 
@@ -256,6 +265,26 @@ def fallback_feature(value: float, unit: str, source: str) -> EngineeredFeature:
         is_fallback=True,
         confidence="low",
     )
+
+
+def build_feature_metadata(
+    provider_features: dict[str, FeatureValue],
+    category_by_name: dict[str, str] | None = None,
+) -> dict[str, dict[str, object]]:
+    category_by_name = category_by_name or {}
+    return {
+        name: {
+            "category": feature.category or category_by_name.get(name),
+            "provider": feature.provider,
+            "retrieval_mode": feature.retrieval_mode,
+            "dataset": feature.dataset,
+            "raw_source": feature.raw_source,
+            "confidence": feature.confidence,
+            "fallback": feature.fallback,
+            **feature.metadata,
+        }
+        for name, feature in provider_features.items()
+    }
 
 
 def infer_climate_region(climate_zone: str) -> str:
