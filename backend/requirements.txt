@@ -1,6 +1,9 @@
 fastapi
+h3
 httpx
+networkx
 numpy
+osmnx
 overturemaps
 psycopg[binary]
 pydantic
