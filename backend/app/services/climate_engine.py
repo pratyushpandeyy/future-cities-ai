@@ -9,6 +9,8 @@ from app.models.schemas import (
     ScenarioScoreResponse,
     ScoreBreakdown,
 )
+from app.services.climate_data.climate_raster_service import sample_climate_raster
+from app.services.component_indices import build_component_indices
 
 
 CLIMATE_REGION_PRESETS = {
@@ -104,6 +106,17 @@ def compute_scenario_score(
     overlay_types = [overlay.lower() for overlay in payload.overlayTypes]
     coastal = is_coastal(location)
     dense_urban = is_dense_urban(location)
+    if raster_sample is None and feature_vector is not None:
+        raster_sample = raster_sample_from_feature_vector(feature_vector)
+    if raster_sample is None:
+        raster_sample = sample_climate_raster(
+            latitude=location.latitude,
+            longitude=location.longitude,
+            layer_type="heat_stress",
+        )
+    raster_heat_adjustment = (
+        (raster_sample.sampled_value - 0.5) * 18 if raster_sample else 0
+    )
     model_heat_adjustment = (
         model_prediction.heat_adjustment if model_prediction else 0
     )
@@ -147,6 +160,7 @@ def compute_scenario_score(
         + time_heat * preset["night_heat_retention"]
         + (7 if dense_urban else 0)
         + (4 if "heat risk" in overlay_types else 0)
+        + raster_heat_adjustment
         + model_heat_adjustment
     )
     flood_score = (
@@ -192,11 +206,15 @@ def compute_scenario_score(
         + green_cover_stress_score * 0.14
         + water_stress_score * 0.19
     )
-    livability_score = (
-        preset["base_livability"]
-        - livability_stress_score * 0.34
-        + model_livability_adjustment
-    )
+    component_indices = build_component_indices(feature_vector) if feature_vector else {}
+    if "future_habitability" in component_indices:
+        livability_score = float(component_indices["future_habitability"].score)
+    else:
+        livability_score = (
+            preset["base_livability"]
+            - livability_stress_score * 0.34
+            + model_livability_adjustment
+        )
 
     breakdown = ScoreBreakdown(
         heat_score=round_score(heat_score),
@@ -255,6 +273,7 @@ def compute_scenario_score(
         model_inputs_used=(
             model_prediction.inputs_used if model_prediction else []
         ),
+        component_indices=component_indices,
         summary=build_summary(
             location=location,
             climate_region_type=climate_region_type,
@@ -266,6 +285,32 @@ def compute_scenario_score(
             coastal=coastal,
             time_of_day=payload.timeOfDay,
         ),
+    )
+
+
+def raster_sample_from_feature_vector(
+    feature_vector: ClimateFeatureVector,
+) -> ClimateRasterSample | None:
+    meta = (feature_vector.feature_metadata or {}).get("future_monthly_tmax_c")
+    feature = feature_vector.features.get("future_monthly_tmax_c")
+    if not isinstance(meta, dict) or feature is None:
+        return None
+    return ClimateRasterSample(
+        sampled_value=float(feature.value),
+        grid_cell_id=str(meta.get("grid_cell_id") or "feature-vector-cell"),
+        raster_source=str(meta.get("retrieval_mode") or feature.source),
+        dataset_name=str(meta.get("dataset_name") or feature.dataset_key or "WorldClim CMIP6"),
+        dataset_resolution=str(meta.get("dataset_resolution") or "2.5m"),
+        layer_type="heat_stress",
+        provider=str(meta.get("provider") or "worldclim"),
+        variable="tmax",
+        unit=feature.unit,
+        model=str(meta["model"]) if meta.get("model") else None,
+        scenario=str(meta["scenario"]) if meta.get("scenario") else None,
+        period=str(meta["period"]) if meta.get("period") else None,
+        month=int(meta["month"]) if isinstance(meta.get("month"), int) else None,
+        is_fallback=feature.is_fallback,
+        cache_hit=bool(meta.get("cache_hit", False)),
     )
 
 
