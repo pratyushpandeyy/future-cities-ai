@@ -15,7 +15,19 @@
       "nighttime",
       "health",
       "livability"
-    ]
+    ],
+    "metadata": {
+      "source_title": "IPCC AR6 WGII Urban Adaptation Synthesis",
+      "publisher": "IPCC",
+      "source_url": "https://www.ipcc.ch/report/ar6/wg2/",
+      "publication_year": 2022,
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_1_scientific_assessment",
+      "chunk_id": "ipcc-urban-heat-001"
+    }
   },
   {
     "chunk_id": "ipcc-coastal-flood-001",
@@ -33,7 +45,19 @@
       "infrastructure",
       "sea level",
       "storm surge"
-    ]
+    ],
+    "metadata": {
+      "source_title": "IPCC AR6 Sea Level and Coastal Risk",
+      "publisher": "IPCC",
+      "source_url": "https://www.ipcc.ch/report/ar6/wg1/",
+      "publication_year": 2021,
+      "geography": "coastal",
+      "hazard_type": "flood",
+      "climate_variable": "precipitation",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_1_scientific_assessment",
+      "chunk_id": "ipcc-coastal-flood-001"
+    }
   },
   {
     "chunk_id": "who-heat-health-001",
@@ -51,7 +75,19 @@
       "respiratory",
       "outdoor work",
       "commute"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Climate Change and Health",
+      "publisher": "World Health Organization",
+      "source_url": "https://www.who.int/news-room/fact-sheets/detail/climate-change-and-health",
+      "publication_year": 2023,
+      "geography": "global",
+      "hazard_type": "health",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_1_public_health",
+      "chunk_id": "who-heat-health-001"
+    }
   },
   {
     "chunk_id": "urban-green-cover-001",
@@ -69,7 +105,19 @@
       "heat",
       "resilience",
       "outdoor comfort"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Urban Green Infrastructure and Climate Resilience",
+      "publisher": "UN-Habitat",
+      "source_url": "https://unhabitat.org/",
+      "publication_year": 2020,
+      "geography": "global",
+      "hazard_type": "green cover",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_2_institutional_guidance",
+      "chunk_id": "urban-green-cover-001"
+    }
   },
   {
     "chunk_id": "monsoon-flood-001",
@@ -87,7 +135,19 @@
       "drainage",
       "urban",
       "locality"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Urban Flood Risk Management Overview",
+      "publisher": "World Bank",
+      "source_url": "https://www.worldbank.org/",
+      "publication_year": 2021,
+      "geography": "global",
+      "hazard_type": "flood",
+      "climate_variable": "precipitation",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_2_institutional_guidance",
+      "chunk_id": "monsoon-flood-001"
+    }
   },
   {
     "chunk_id": "water-stress-001",
@@ -105,7 +165,19 @@
       "resilience",
       "livability",
       "dry periods"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Aqueduct Water Risk Framework",
+      "publisher": "World Resources Institute",
+      "source_url": "https://www.wri.org/aqueduct",
+      "publication_year": 2023,
+      "geography": "global",
+      "hazard_type": "water stress",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "local_note_unverified",
+      "chunk_id": "water-stress-001"
+    }
   },
   {
     "chunk_id": "relocation-tradeoff-001",
@@ -123,7 +195,19 @@
       "tradeoffs",
       "adaptation",
       "livability"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Climate Migration and Adaptation Planning",
+      "publisher": "IOM",
+      "source_url": "https://www.iom.int/",
+      "publication_year": 2022,
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "local_note_unverified",
+      "chunk_id": "relocation-tradeoff-001"
+    }
   },
   {
     "chunk_id": "cmip6-downscaling-001",
@@ -141,7 +225,19 @@
       "raster",
       "uncertainty",
       "climate data"
-    ]
+    ],
+    "metadata": {
+      "source_title": "WorldClim Future Climate Data Documentation",
+      "publisher": "WorldClim",
+      "source_url": "https://www.worldclim.org/data/cmip6/cmip6climate.html",
+      "publication_year": 2025,
+      "geography": "europe",
+      "hazard_type": "multi_hazard",
+      "climate_variable": "multi_variable",
+      "time_horizon": "future",
+      "credibility_tier": "tier_1_climate_service",
+      "chunk_id": "cmip6-downscaling-001"
+    }
   },
   {
     "chunk_id": "intra-city-variation-001",
@@ -159,7 +255,19 @@
       "urban",
       "exposure",
       "granularity"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Urban Climate Risk and Local Exposure Assessment",
+      "publisher": "C40 Cities",
+      "source_url": "https://www.c40.org/",
+      "publication_year": 2021,
+      "geography": "global",
+      "hazard_type": "flood",
+      "climate_variable": "vegetation",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_2_city_plan",
+      "chunk_id": "intra-city-variation-001"
+    }
   },
   {
     "chunk_id": "humid-heat-001",
@@ -177,7 +285,19 @@
       "wet bulb",
       "outdoor comfort",
       "health"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Heat Stress and Human Health Review",
+      "publisher": "The Lancet Countdown",
+      "source_url": "https://www.lancetcountdown.org/",
+      "publication_year": 2023,
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "local_note_unverified",
+      "chunk_id": "humid-heat-001"
+    }
   },
   {
     "chunk_id": "adaptation-buffer-001",
@@ -195,7 +315,19 @@
       "cooling",
       "drainage",
       "green cover"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Adaptation Gap Report",
+      "publisher": "UNEP",
+      "source_url": "https://www.unep.org/resources/adaptation-gap-report",
+      "publication_year": 2023,
+      "geography": "global",
+      "hazard_type": "green cover",
+      "climate_variable": "temperature",
+      "time_horizon": "future",
+      "credibility_tier": "tier_2_institutional_guidance",
+      "chunk_id": "adaptation-buffer-001"
+    }
   },
   {
     "chunk_id": "air-quality-heat-001",
@@ -213,7 +345,19 @@
       "respiratory",
       "heat",
       "pollution"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Air Pollution and Climate Interactions",
+      "publisher": "World Health Organization",
+      "source_url": "https://www.who.int/health-topics/air-pollution",
+      "publication_year": 2021,
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_1_public_health",
+      "chunk_id": "air-quality-heat-001"
+    }
   },
   {
     "chunk_id": "district-relocation-001",
@@ -231,6 +375,268 @@
       "neighborhood",
       "resilience",
       "tradeoffs"
-    ]
+    ],
+    "metadata": {
+      "source_title": "Urban Resilience Planning Guidance",
+      "publisher": "UNDRR",
+      "source_url": "https://www.undrr.org/",
+      "publication_year": 2022,
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_2_institutional_guidance",
+      "chunk_id": "district-relocation-001"
+    }
+  },
+  {
+    "chunk_id": "nasa-urban-warming-001",
+    "title": "NASA Global Warming Indicators",
+    "text": "Global temperature indicators show a long-term warming trend that raises the baseline for local heat exposure. Local city outcomes still depend on land cover, humidity, elevation, coastal influence, and urban form.",
+    "source": {
+      "title": "NASA Global Climate Change Evidence",
+      "publisher": "NASA",
+      "year": 2024,
+      "url": "https://climate.nasa.gov/evidence/"
+    },
+    "tags": [
+      "temperature",
+      "warming",
+      "heat",
+      "global",
+      "climate data"
+    ],
+    "metadata": {
+      "source_title": "NASA Global Climate Change Evidence",
+      "publisher": "NASA",
+      "source_url": "https://climate.nasa.gov/evidence/",
+      "publication_year": 2024,
+      "geography": "coastal",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "historical",
+      "credibility_tier": "tier_1_scientific_agency",
+      "chunk_id": "nasa-urban-warming-001"
+    }
+  },
+  {
+    "chunk_id": "copernicus-era5-urban-screening-001",
+    "title": "Copernicus ERA5 Climate Reanalysis",
+    "text": "ERA5 reanalysis can support climate screening by providing consistent historical atmospheric variables such as temperature, precipitation, wind, pressure, and humidity. It is useful as a baseline evidence layer before local monitoring is added.",
+    "source": {
+      "title": "Copernicus Climate Data Store ERA5",
+      "publisher": "Copernicus",
+      "year": 2024,
+      "url": "https://cds.climate.copernicus.eu/"
+    },
+    "tags": [
+      "era5",
+      "humidity",
+      "temperature",
+      "precipitation",
+      "baseline"
+    ],
+    "metadata": {
+      "source_title": "Copernicus Climate Data Store ERA5",
+      "publisher": "Copernicus",
+      "source_url": "https://cds.climate.copernicus.eu/",
+      "publication_year": 2024,
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "historical",
+      "credibility_tier": "tier_1_climate_service",
+      "chunk_id": "copernicus-era5-urban-screening-001"
+    }
+  },
+  {
+    "chunk_id": "noaa-extreme-precipitation-001",
+    "title": "NOAA Heavy Precipitation Risk",
+    "text": "Heavy precipitation events can increase urban flood disruption when drainage capacity, impervious cover, low-lying roads, and exposed infrastructure are already stressed. Flood interpretation should combine rainfall intensity with local urban vulnerability.",
+    "source": {
+      "title": "NOAA Climate Extremes and Heavy Precipitation",
+      "publisher": "NOAA",
+      "year": 2024,
+      "url": "https://www.climate.gov/"
+    },
+    "tags": [
+      "flood",
+      "precipitation",
+      "extreme rainfall",
+      "urban",
+      "infrastructure"
+    ],
+    "metadata": {
+      "source_title": "NOAA Climate Extremes and Heavy Precipitation",
+      "publisher": "NOAA",
+      "source_url": "https://www.climate.gov/",
+      "publication_year": 2024,
+      "geography": "global",
+      "hazard_type": "flood",
+      "climate_variable": "precipitation",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_1_scientific_agency",
+      "chunk_id": "noaa-extreme-precipitation-001"
+    }
+  },
+  {
+    "chunk_id": "city-climate-plan-heat-001",
+    "title": "City Climate Plans And Local Adaptation",
+    "text": "City climate plans commonly translate climate hazards into practical adaptation actions such as heat-health alerts, cool roofs, shaded streets, blue-green drainage, flood buffers, and emergency response planning. These plans are useful local context but should be checked against measured hazards and implementation progress.",
+    "source": {
+      "title": "City Climate Action Planning Evidence",
+      "publisher": "City Climate Plans",
+      "year": 2024,
+      "url": "https://www.c40knowledgehub.org/"
+    },
+    "tags": [
+      "city climate plans",
+      "adaptation",
+      "heat",
+      "flood",
+      "local planning"
+    ],
+    "metadata": {
+      "source_title": "City Climate Action Planning Evidence",
+      "publisher": "City Climate Plans",
+      "source_url": "https://www.c40knowledgehub.org/",
+      "publication_year": 2024,
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_2_city_plan",
+      "chunk_id": "city-climate-plan-heat-001"
+    }
+  },
+  {
+    "chunk_id": "bengaluru-bcarp-2023-001",
+    "title": "Bengaluru Climate Action and Resilience Plan (BCARP) Heat & Green Targets",
+    "text": "The Bengaluru Climate Action and Resilience Plan (BCARP 2023) identifies localized urban heat islands, loss of street tree canopy, and rapid impervious surface expansion in eastern and southeastern growth corridors (including Mahadevapura, Whitefield, and Outer Ring Road) as primary drivers of rising thermal stress. Priority adaptation actions include cool-roof mandates, ward-level urban forestry, shaded pedestrian and transit corridors, and rejuvenating lake buffers.",
+    "source": {
+      "title": "Bengaluru Climate Action and Resilience Plan (BCARP)",
+      "publisher": "City Climate Plans",
+      "year": 2023,
+      "url": "https://site.bbmp.gov.in/"
+    },
+    "tags": [
+      "bengaluru",
+      "bangalore",
+      "whitefield",
+      "heat",
+      "green cover",
+      "adaptation",
+      "city climate plans"
+    ],
+    "metadata": {
+      "source_title": "Bengaluru Climate Action and Resilience Plan (BCARP)",
+      "publisher": "City Climate Plans",
+      "source_url": "https://site.bbmp.gov.in/",
+      "publication_year": 2023,
+      "geography": "india",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "2023",
+      "credibility_tier": "tier_2_city_plan",
+      "chunk_id": "bengaluru-bcarp-2023-001"
+    }
+  },
+  {
+    "chunk_id": "bengaluru-iisc-uhi-canopy-001",
+    "title": "Bengaluru Intra-City Canopy Contrast And Urban Heat Retention",
+    "text": "Multi-decade satellite land-cover assessments of Bengaluru show stark neighborhood divergence: older planned neighborhoods and institutional belts such as Jayanagar, Malleswaram, Sadashivanagar, and the Cubbon Park/IISc corridor retain significantly higher tree canopy and lower surface heat retention than rapidly densified peripheral IT corridors like Whitefield, Bellandur, and Electronic City, where impervious built-up fractions exceed 60-75%.",
+    "source": {
+      "title": "IISc Centre for Ecological Sciences Urban Dynamics Synthesis",
+      "publisher": "City Climate Plans",
+      "year": 2023,
+      "url": "https://wgbis.ces.iisc.ac.in/"
+    },
+    "tags": [
+      "bengaluru",
+      "bangalore",
+      "whitefield",
+      "jayanagar",
+      "koramangala",
+      "heat",
+      "green cover",
+      "neighborhood"
+    ],
+    "metadata": {
+      "source_title": "IISc Centre for Ecological Sciences Urban Dynamics Synthesis",
+      "publisher": "City Climate Plans",
+      "source_url": "https://wgbis.ces.iisc.ac.in/",
+      "publication_year": 2023,
+      "geography": "india",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_2_city_plan",
+      "chunk_id": "bengaluru-iisc-uhi-canopy-001"
+    }
+  },
+  {
+    "chunk_id": "bengaluru-valley-hydrology-001",
+    "title": "Bengaluru Cascading Lakes And Rajakaluve Valley Flood Dynamics",
+    "text": "Bengaluru sits on a ~900m ridge-and-valley plateau drained by three major valley systems: Vrishabhavathi, Koramangala-Challaghatta (K&C), and Hebbal-Nagavara. Pluvial flood risk in Bengaluru is governed not by regional average rainfall alone, but by localized topographic depressions, stormwater drain (rajakaluve) connectivity, wetland encroachment in cascading lake chains (such as Bellandur-Varthur), and upstream impervious runoff.",
+    "source": {
+      "title": "Bengaluru Blue-Green Infrastructure and Valley Hydrology Assessment",
+      "publisher": "City Climate Plans",
+      "year": 2023,
+      "url": "https://site.bbmp.gov.in/"
+    },
+    "tags": [
+      "bengaluru",
+      "bangalore",
+      "koramangala",
+      "hebbal",
+      "whitefield",
+      "flood",
+      "monsoon",
+      "drainage"
+    ],
+    "metadata": {
+      "source_title": "Bengaluru Blue-Green Infrastructure and Valley Hydrology Assessment",
+      "publisher": "City Climate Plans",
+      "source_url": "https://site.bbmp.gov.in/",
+      "publication_year": 2023,
+      "geography": "india",
+      "hazard_type": "flood",
+      "climate_variable": "precipitation",
+      "time_horizon": "not_specified",
+      "credibility_tier": "tier_2_city_plan",
+      "chunk_id": "bengaluru-valley-hydrology-001"
+    }
+  },
+  {
+    "chunk_id": "bengaluru-ksndmc-microclimate-001",
+    "title": "Bengaluru Convective Micro-Showers And Plateau Thermal Regime",
+    "text": "High-density telemetric weather monitoring across Bengaluru wards demonstrates that pre-monsoon and monsoon rainfall frequently occurs as intense, short-duration convective cells affecting only a few square kilometers at a time. While Bengaluru's ~900m Deccan plateau elevation moderates baseline temperatures compared to coastal megacities, warming scenarios (+2.0C to +3.0C) sharply compress daytime outdoor comfort margins and elevate nighttime indoor temperatures in high-built-up wards.",
+    "source": {
+      "title": "Karnataka Urban Hydrometeorological Monitoring Synthesis",
+      "publisher": "City Climate Plans",
+      "year": 2024,
+      "url": "https://www.ksndmc.org/"
+    },
+    "tags": [
+      "bengaluru",
+      "bangalore",
+      "precipitation",
+      "heat",
+      "outdoor comfort",
+      "nighttime",
+      "locality"
+    ],
+    "metadata": {
+      "source_title": "Karnataka Urban Hydrometeorological Monitoring Synthesis",
+      "publisher": "City Climate Plans",
+      "source_url": "https://www.ksndmc.org/",
+      "publication_year": 2024,
+      "geography": "india",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "time_horizon": "future",
+      "credibility_tier": "tier_2_city_plan",
+      "chunk_id": "bengaluru-ksndmc-microclimate-001"
+    }
   }
 ]
