@@ -31,6 +31,14 @@ BOUNDARY_ALIASES = {
     "bangalore urban": "bangalore_urban.geojson",
     "whitefield": "bangalore_urban.geojson",
     "koramangala": "bangalore_urban.geojson",
+    "indiranagar": "bangalore_urban.geojson",
+    "jayanagar": "bangalore_urban.geojson",
+    "hebbal": "bangalore_urban.geojson",
+    "electronic city": "bangalore_urban.geojson",
+    "hsr layout": "bangalore_urban.geojson",
+    "malleswaram": "bangalore_urban.geojson",
+    "bellandur": "bangalore_urban.geojson",
+    "yelahanka": "bangalore_urban.geojson",
     "karnataka": "karnataka.geojson",
     "mumbai": "maharashtra.geojson",
     "bandra": "maharashtra.geojson",
@@ -67,26 +75,6 @@ def get_region_boundary(
     location_result: LocationResult | None = None,
 ) -> RegionBoundaryResponse:
     location_result = location_result or resolve_location(location)
-    database_boundary, database_match_reason = find_database_boundary(
-        location,
-        location_result,
-    )
-
-    if database_boundary:
-        polygon = extract_polygon_ring(database_boundary.geometry_geojson)
-
-        if polygon:
-            return RegionBoundaryResponse(
-                location=location_result,
-                boundary_source="database",
-                boundary_name=database_boundary.name,
-                boundary_match_reason=database_match_reason,
-                climate_region_type=database_boundary.climate_region_type,
-                db_boundary_id=database_boundary.id,
-                polygon=polygon,
-                geojson=database_boundary.geometry_geojson,
-            )
-
     boundary_file, local_match_reason = find_boundary_file(location, location_result)
 
     if boundary_file:
@@ -106,6 +94,26 @@ def get_region_boundary(
                 climate_region_type=infer_boundary_climate_region(boundary_file),
                 polygon=polygon,
                 geojson=geojson,
+            )
+
+    database_boundary, database_match_reason = find_database_boundary(
+        location,
+        location_result,
+    )
+
+    if database_boundary:
+        polygon = extract_polygon_ring(database_boundary.geometry_geojson)
+
+        if polygon:
+            return RegionBoundaryResponse(
+                location=location_result,
+                boundary_source="database",
+                boundary_name=database_boundary.name,
+                boundary_match_reason=database_match_reason,
+                climate_region_type=database_boundary.climate_region_type,
+                db_boundary_id=database_boundary.id,
+                polygon=polygon,
+                geojson=database_boundary.geometry_geojson,
             )
 
     online_geojson, online_match_reason = fetch_online_boundary(location, location_result)

@@ -61,9 +61,17 @@ def resolve_spatial_context(query: str) -> SpatialResolutionResponse:
     )
 
 
+_DB_AVAILABLE_FOR_PLACES: bool | None = None
+
+
 def persist_place(location: LocationResult) -> tuple[int | None, bool, str]:
-    if not is_database_configured() or SessionLocal is None:
-        return None, False, "Place was not persisted because DATABASE_URL is not configured."
+    global _DB_AVAILABLE_FOR_PLACES
+
+    if location.geocoder_provider in {"seeded_locality", "simulated"}:
+        return None, False, "Seeded locality resolved in-memory without DB round-trip."
+
+    if _DB_AVAILABLE_FOR_PLACES is False or not is_database_configured() or SessionLocal is None:
+        return None, False, "Place was not persisted because DATABASE_URL is not configured or unreachable."
 
     provider_key = build_provider_key(location)
 
@@ -82,9 +90,11 @@ def persist_place(location: LocationResult) -> tuple[int | None, bool, str]:
             update_place(place, location)
             session.commit()
             session.refresh(place)
+            _DB_AVAILABLE_FOR_PLACES = True
 
             return place.id, True, f"Place persisted with provider key {provider_key}."
     except SQLAlchemyError:
+        _DB_AVAILABLE_FOR_PLACES = False
         return None, False, "Place persistence failed; spatial resolution continued without it."
 
 

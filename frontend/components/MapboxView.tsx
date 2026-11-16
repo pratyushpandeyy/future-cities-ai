@@ -12,6 +12,9 @@ import {
   getClimateSurface,
   type ClimateSurfaceMetadata,
   type ClimateSurfaceResult,
+  type UrbanCellVulnerabilityPackage,
+  type UrbanH3LayerKey,
+  type UrbanWeatherCellNowcast,
 } from "@/lib/api/mockClient";
 import {
   createRegionClimateSurface,
@@ -51,6 +54,12 @@ interface MapboxViewProps {
     rasterSource: string;
     confidenceLevel: string;
   }) => void;
+  urbanH3Enabled?: boolean;
+  urbanH3Cells?: UrbanCellVulnerabilityPackage[];
+  urbanWeatherCells?: UrbanWeatherCellNowcast[];
+  urbanH3Layer?: UrbanH3LayerKey;
+  selectedUrbanH3CellId?: string | null;
+  onSelectUrbanH3Cell?: (cellId: string) => void;
 }
 
 const MAPBOX_STYLE = "mapbox://styles/mapbox/dark-v11";
@@ -64,6 +73,10 @@ const LEGACY_CLIMATE_LAYER_IDS = [
   "future-cities-climate-surface-heatmap",
 ];
 const LEGACY_CLIMATE_SOURCE_IDS = ["future-cities-climate-surface"];
+const URBAN_H3_SOURCE_ID = "future-cities-urban-h3-source";
+const URBAN_H3_FILL_LAYER_ID = "future-cities-urban-h3-fill";
+const URBAN_H3_LINE_LAYER_ID = "future-cities-urban-h3-line";
+const URBAN_H3_SELECTED_LAYER_ID = "future-cities-urban-h3-selected";
 
 export interface SyncedMapView {
   center: [number, number];
@@ -528,6 +541,215 @@ function applyClimateSurface(
   map.setPaintProperty(REGION_BOUNDARY_LAYER_ID, "line-opacity", 0.92);
 }
 
+function extractUrbanH3LayerScore(
+  cell: UrbanCellVulnerabilityPackage,
+  layer: UrbanH3LayerKey,
+  weatherById: Map<string, UrbanWeatherCellNowcast>,
+): { score: number; unavailable: boolean; directionality: "vulnerability" | "resilience" } {
+  if (layer === "live_rain_nowcast") {
+    const w = weatherById.get(cell.h3_cell_id);
+    const unavail = Boolean(!w || w.unavailable || w.rain_intensity_score === null || w.rain_intensity_score === undefined);
+    return { score: Number(w?.rain_intensity_score ?? 0), unavailable: unavail, directionality: "vulnerability" };
+  }
+  if (layer === "live_temperature_nowcast") {
+    const w = weatherById.get(cell.h3_cell_id);
+    const unavail = Boolean(!w || w.unavailable || w.live_heat_score === null || w.live_heat_score === undefined);
+    return { score: Number(w?.live_heat_score ?? 0), unavailable: unavail, directionality: "vulnerability" };
+  }
+  if (layer === "heat_sensitivity_proxy") {
+    const comp = cell.heat_sensitivity_proxy_index;
+    const unavail = Boolean(comp.unavailable || comp.score === null || comp.score === undefined);
+    return { score: Number(comp.score ?? 0), unavailable: unavail, directionality: "vulnerability" };
+  }
+  if (layer === "green_cooling_capacity") {
+    const comp = cell.green_cooling_capacity_index;
+    const unavail = Boolean(comp.unavailable || comp.score === null || comp.score === undefined);
+    return { score: Number(comp.score ?? 0), unavailable: unavail, directionality: "resilience" };
+  }
+  if (layer === "heat_hazard") {
+    const comp = cell.heat_hazard_index;
+    const unavail = Boolean(comp.unavailable || comp.score === null || comp.score === undefined);
+    return { score: Number(comp.score ?? 0), unavailable: unavail, directionality: "vulnerability" };
+  }
+  if (layer === "network_accessibility") {
+    const comp = cell.network_accessibility_index;
+    const unavail = Boolean(comp.unavailable || comp.score === null || comp.score === undefined);
+    return { score: Number(comp.score ?? 0), unavailable: unavail, directionality: "resilience" };
+  }
+  if (layer === "population_exposure") {
+    const comp = cell.population_exposure_index;
+    const unavail = Boolean(comp.unavailable || comp.score === null || comp.score === undefined);
+    return { score: Number(comp.score ?? 0), unavailable: unavail, directionality: "vulnerability" };
+  }
+  const comp = cell.composite_heat_vulnerability;
+  const unavail = Boolean(comp.unavailable || comp.score === null || comp.score === undefined);
+  return { score: Number(comp.score ?? 0), unavailable: unavail, directionality: "vulnerability" };
+}
+
+function getUrbanH3FillColorExpression(
+  directionality: "vulnerability" | "resilience",
+): ExpressionSpecification {
+  const ramp =
+    directionality === "resilience"
+      ? ([
+          "interpolate",
+          ["linear"],
+          ["get", "score"],
+          0,
+          "rgba(244,63,94,0.52)",
+          45,
+          "rgba(250,204,21,0.46)",
+          75,
+          "rgba(16,185,129,0.52)",
+          100,
+          "rgba(5,150,105,0.64)",
+        ] as ExpressionSpecification)
+      : ([
+          "interpolate",
+          ["linear"],
+          ["get", "score"],
+          0,
+          "rgba(56,189,248,0.28)",
+          38,
+          "rgba(250,204,21,0.42)",
+          62,
+          "rgba(249,115,22,0.54)",
+          82,
+          "rgba(225,29,72,0.62)",
+          100,
+          "rgba(136,19,55,0.72)",
+        ] as ExpressionSpecification);
+
+  return [
+    "case",
+    ["==", ["get", "unavailable"], true],
+    "rgba(148,163,184,0.18)",
+    ramp,
+  ] as ExpressionSpecification;
+}
+
+function applyUrbanH3Surface(
+  map: mapboxgl.Map,
+  enabled: boolean,
+  cells: UrbanCellVulnerabilityPackage[],
+  weatherCells: UrbanWeatherCellNowcast[],
+  activeLayer: UrbanH3LayerKey,
+  selectedCellId: string | null | undefined,
+) {
+  if (!enabled || cells.length === 0) {
+    [URBAN_H3_FILL_LAYER_ID, URBAN_H3_LINE_LAYER_ID, URBAN_H3_SELECTED_LAYER_ID].forEach(
+      (layerId) => {
+        if (hasMapLayer(map, layerId)) {
+          map.setLayoutProperty(layerId, "visibility", "none");
+        }
+      },
+    );
+    return;
+  }
+
+  const weatherById = new Map(weatherCells.map((w) => [w.h3_cell_id, w]));
+  let directionality: "vulnerability" | "resilience" = "vulnerability";
+  const features = cells.map((cell) => {
+    const evaluated = extractUrbanH3LayerScore(cell, activeLayer, weatherById);
+    directionality = evaluated.directionality;
+    return {
+      type: "Feature" as const,
+      properties: {
+        h3_cell_id: cell.h3_cell_id,
+        score: evaluated.score,
+        unavailable: evaluated.unavailable,
+        selected: cell.h3_cell_id === selectedCellId,
+      },
+      geometry: {
+        type: "Polygon" as const,
+        coordinates: [cell.polygon],
+      },
+    };
+  });
+
+  const geojson: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+    type: "FeatureCollection",
+    features,
+  };
+
+  const existingSource = map.getSource(URBAN_H3_SOURCE_ID) as
+    | mapboxgl.GeoJSONSource
+    | undefined;
+  if (existingSource) {
+    existingSource.setData(geojson);
+  } else {
+    map.addSource(URBAN_H3_SOURCE_ID, {
+      type: "geojson",
+      data: geojson,
+    });
+  }
+
+  const firstSymbolLayerId = map
+    .getStyle()
+    .layers?.find((layer) => layer.type === "symbol")?.id;
+
+  if (!hasMapLayer(map, URBAN_H3_FILL_LAYER_ID)) {
+    map.addLayer(
+      {
+        id: URBAN_H3_FILL_LAYER_ID,
+        type: "fill",
+        source: URBAN_H3_SOURCE_ID,
+        layout: { visibility: "visible" },
+        paint: {
+          "fill-antialias": true,
+          "fill-color": getUrbanH3FillColorExpression(directionality),
+          "fill-opacity": 0.72,
+        },
+      },
+      firstSymbolLayerId,
+    );
+  } else {
+    map.setLayoutProperty(URBAN_H3_FILL_LAYER_ID, "visibility", "visible");
+    map.setPaintProperty(
+      URBAN_H3_FILL_LAYER_ID,
+      "fill-color",
+      getUrbanH3FillColorExpression(directionality),
+    );
+  }
+
+  if (!hasMapLayer(map, URBAN_H3_LINE_LAYER_ID)) {
+    map.addLayer(
+      {
+        id: URBAN_H3_LINE_LAYER_ID,
+        type: "line",
+        source: URBAN_H3_SOURCE_ID,
+        layout: { visibility: "visible" },
+        paint: {
+          "line-color": "rgba(226,232,240,0.42)",
+          "line-width": 1.1,
+        },
+      },
+      firstSymbolLayerId,
+    );
+  } else {
+    map.setLayoutProperty(URBAN_H3_LINE_LAYER_ID, "visibility", "visible");
+  }
+
+  if (!hasMapLayer(map, URBAN_H3_SELECTED_LAYER_ID)) {
+    map.addLayer(
+      {
+        id: URBAN_H3_SELECTED_LAYER_ID,
+        type: "line",
+        source: URBAN_H3_SOURCE_ID,
+        filter: ["==", ["get", "selected"], true],
+        layout: { visibility: "visible" },
+        paint: {
+          "line-color": "rgba(103,232,249,0.98)",
+          "line-width": 2.8,
+        },
+      },
+      firstSymbolLayerId,
+    );
+  } else {
+    map.setLayoutProperty(URBAN_H3_SELECTED_LAYER_ID, "visibility", "visible");
+  }
+}
+
 export default function MapboxView({
   mapId = "primary",
   cities,
@@ -546,6 +768,12 @@ export default function MapboxView({
   onViewChange,
   onClimateSurfaceMetadata,
   onClimateCellSelect,
+  urbanH3Enabled = false,
+  urbanH3Cells = [],
+  urbanWeatherCells = [],
+  urbanH3Layer = "composite_heat_vulnerability",
+  selectedUrbanH3CellId = null,
+  onSelectUrbanH3Cell,
 }: MapboxViewProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
@@ -571,11 +799,11 @@ export default function MapboxView({
     const map = new mapboxgl.Map({
       container: mapContainerRef.current,
       style: MAPBOX_STYLE,
-      center: [31, 30],
-      zoom: 1.55,
-      minZoom: 1.1,
-      maxZoom: 14,
-      projection: "globe",
+      center: [77.5946, 12.9716],
+      zoom: 10.6,
+      minZoom: 2.0,
+      maxZoom: 16,
+      projection: "mercator",
     });
 
     map.addControl(
@@ -602,15 +830,15 @@ export default function MapboxView({
         resizeMap();
         map.fitBounds(
           [
-            [-18, -8],
-            [105, 64],
+            [77.44, 12.82],
+            [77.78, 13.15],
           ],
           {
             padding: {
-              top: Math.min(70, height * 0.1),
-              bottom: Math.min(34, height * 0.05),
-              left: Math.min(42, width * 0.055),
-              right: Math.min(42, width * 0.055),
+              top: Math.min(90, height * 0.14),
+              bottom: Math.min(120, height * 0.18),
+              left: Math.min(48, width * 0.06),
+              right: Math.min(48, width * 0.06),
             },
             duration: 0,
           },
@@ -785,6 +1013,77 @@ export default function MapboxView({
 
   useEffect(() => {
     const map = mapRef.current;
+
+    if (!map) {
+      return;
+    }
+
+    const updateH3 = () => {
+      applyUrbanH3Surface(
+        map,
+        urbanH3Enabled,
+        urbanH3Cells,
+        urbanWeatherCells,
+        urbanH3Layer,
+        selectedUrbanH3CellId,
+      );
+    };
+
+    if (map.loaded()) {
+      updateH3();
+    } else {
+      map.once("load", updateH3);
+    }
+  }, [selectedUrbanH3CellId, urbanH3Cells, urbanH3Enabled, urbanH3Layer, urbanWeatherCells]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+
+    if (!map || !onSelectUrbanH3Cell) {
+      return;
+    }
+
+    const handleH3Click = (event: mapboxgl.MapLayerMouseEvent) => {
+      const cellId = event.features?.[0]?.properties?.h3_cell_id;
+      if (!cellId) {
+        return;
+      }
+      event.originalEvent.stopPropagation();
+      onSelectUrbanH3Cell(String(cellId));
+    };
+    const showH3Pointer = () => {
+      map.getCanvas().style.cursor = "pointer";
+    };
+    const hideH3Pointer = () => {
+      map.getCanvas().style.cursor = "";
+    };
+
+    const registerH3Handlers = () => {
+      if (!hasMapLayer(map, URBAN_H3_FILL_LAYER_ID)) {
+        return;
+      }
+      map.on("click", URBAN_H3_FILL_LAYER_ID, handleH3Click);
+      map.on("mouseenter", URBAN_H3_FILL_LAYER_ID, showH3Pointer);
+      map.on("mouseleave", URBAN_H3_FILL_LAYER_ID, hideH3Pointer);
+    };
+
+    if (map.loaded()) {
+      registerH3Handlers();
+    } else {
+      map.once("load", registerH3Handlers);
+    }
+
+    return () => {
+      if (hasMapLayer(map, URBAN_H3_FILL_LAYER_ID)) {
+        map.off("click", URBAN_H3_FILL_LAYER_ID, handleH3Click);
+        map.off("mouseenter", URBAN_H3_FILL_LAYER_ID, showH3Pointer);
+        map.off("mouseleave", URBAN_H3_FILL_LAYER_ID, hideH3Pointer);
+      }
+    };
+  }, [onSelectUrbanH3Cell, urbanH3Cells, urbanH3Enabled]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     const activeOverlay = climateOverlays[0];
 
     if (
@@ -806,6 +1105,9 @@ export default function MapboxView({
       window.clearTimeout(timeoutId);
       timeoutId = window.setTimeout(async () => {
         const bounds = map.getBounds();
+        if (!bounds) {
+          return;
+        }
         const bbox: [number, number, number, number] = [
           bounds.getWest(),
           bounds.getSouth(),
@@ -993,9 +1295,15 @@ export default function MapboxView({
       .setLngLat([regionalMapping.longitude, regionalMapping.latitude])
       .addTo(map);
 
+    const isNeighborhood =
+      regionalMapping.placeType === "neighborhood" ||
+      !["bangalore", "bengaluru"].includes(
+        regionalMapping.inputLocation.trim().toLowerCase(),
+      );
+
     map.flyTo({
       center: [regionalMapping.longitude, regionalMapping.latitude],
-      zoom: Math.max(map.getZoom(), 10.5),
+      zoom: isNeighborhood ? 12.1 : Math.max(map.getZoom(), 10.6),
       duration: 900,
       essential: true,
     });
@@ -1005,6 +1313,15 @@ export default function MapboxView({
     const map = mapRef.current;
 
     if (!map || !regionBoundary || !regionalMapping) {
+      return;
+    }
+
+    const isNeighborhood =
+      regionalMapping.placeType === "neighborhood" ||
+      !["bangalore", "bengaluru"].includes(
+        regionalMapping.inputLocation.trim().toLowerCase(),
+      );
+    if (isNeighborhood) {
       return;
     }
 

@@ -8,6 +8,7 @@ import type { AreaRiskData } from "@/components/AreaRiskInspector";
 import ComparisonScenarioControls, {
   type ComparisonScenarioConfig,
 } from "@/components/ComparisonScenarioControls";
+import BengaluruH3Inspector from "@/components/BengaluruH3Inspector";
 import IntelligencePanel, { type PanelTab } from "@/components/IntelligencePanel";
 import LayerToggle from "@/components/LayerToggle";
 import MapboxView, { type SyncedMapView } from "@/components/MapboxView";
@@ -43,6 +44,10 @@ import {
   getLocalAreaRisk,
   getRegionBoundary,
   getScenarioScore,
+  getUrbanIntelligence,
+  getUrbanVulnerability,
+  getUrbanWeather,
+  isBengaluruPilotLocation,
   listSavedScenarios,
   deleteSavedScenario,
   saveScenario,
@@ -50,6 +55,10 @@ import {
   type ComparisonMetrics,
   type SavedScenario,
   type ScenarioScoreResult,
+  type UrbanH3LayerKey,
+  type UrbanIntelligenceResponse,
+  type UrbanVulnerabilityResponse,
+  type UrbanWeatherResponse,
 } from "@/lib/api/mockClient";
 import {
   climateLayerNames,
@@ -246,11 +255,11 @@ export default function MapPage() {
   const [selectedCity, setSelectedCity] = useState<MapCityNodeData>(
     cityNodes[0],
   );
-  const [selectedYear, setSelectedYear] = useState(2030);
+  const [selectedYear, setSelectedYear] = useState(2050);
   const [layers, setLayers] = useState<LayerState>(initialLayers);
   const [areaRisk, setAreaRisk] = useState<AreaRiskData | null>(null);
   const [scenarioMode, setScenarioMode] = useState<ScenarioMode>("predicted");
-  const [manualWarming, setManualWarming] = useState(2.1);
+  const [manualWarming, setManualWarming] = useState(2.7);
   const [selectedSeason, setSelectedSeason] = useState<Season>("Summer");
   const [climateOverlayEnabled, setClimateOverlayEnabled] = useState(false);
   const [overlayOpacity, setOverlayOpacity] = useState(0.88);
@@ -265,7 +274,22 @@ export default function MapPage() {
   const [syncedView, setSyncedView] = useState<SyncedMapView | null>(null);
   const [lastMapView, setLastMapView] = useState<SyncedMapView | null>(null);
   const [regionalMapping, setRegionalMapping] =
-    useState<RegionalMappingData | null>(null);
+    useState<RegionalMappingData | null>({
+      inputLocation: "Bengaluru",
+      mappedRegion: "Bengaluru Urban",
+      climateZone: "Deccan plateau urban zone",
+      confidence: "High",
+      nearestGridCell: "bengaluru-h3-pilot",
+      boundarySource: "real_geojson",
+      boundaryName: "Bengaluru Urban",
+      longitude: 77.5946,
+      latitude: 12.9716,
+      city: "Bengaluru",
+      district: "Bengaluru Urban",
+      country: "India",
+      hierarchyLabel: "Bengaluru / Bengaluru Urban / Karnataka / India",
+      placeType: "city",
+    });
   const [localUrbanCell, setLocalUrbanCell] =
     useState<LocalUrbanCellData | null>(null);
   const [inspectedScenario, setInspectedScenario] =
@@ -319,6 +343,33 @@ export default function MapPage() {
   const [timelineData, setTimelineData] =
     useState<ClimateTimelineResult | null>(null);
   const timelineCacheRef = useRef<Map<string, ClimateTimelineResult>>(new Map());
+  const [urbanH3Enabled, setUrbanH3Enabled] = useState(true);
+  const [urbanH3Layer, setUrbanH3Layer] = useState<UrbanH3LayerKey>(
+    "composite_heat_vulnerability",
+  );
+  const [urbanH3Resolution, setUrbanH3Resolution] = useState<number>(6);
+  const [urbanH3Loading, setUrbanH3Loading] = useState(false);
+  const [urbanIntelligence, setUrbanIntelligence] =
+    useState<UrbanIntelligenceResponse | null>(null);
+  const [urbanVulnerability, setUrbanVulnerability] =
+    useState<UrbanVulnerabilityResponse | null>(null);
+  const [urbanWeather, setUrbanWeather] =
+    useState<UrbanWeatherResponse | null>(null);
+  const [selectedUrbanH3CellId, setSelectedUrbanH3CellId] = useState<
+    string | null
+  >(null);
+
+  const isBengaluruPilotActive = useMemo(
+    () =>
+      isBengaluruPilotLocation(selectedCity.name) ||
+      isBengaluruPilotLocation(regionalMapping?.inputLocation) ||
+      isBengaluruPilotLocation(regionalMapping?.mappedRegion),
+    [
+      regionalMapping?.inputLocation,
+      regionalMapping?.mappedRegion,
+      selectedCity.name,
+    ],
+  );
 
   const activeLayers = layerNames.filter((layerName) => layers[layerName]);
   const currentDemoStep = demoActive ? demoSteps[demoIndex] : null;
@@ -447,6 +498,44 @@ export default function MapPage() {
     }));
     setApiError(null);
 
+    if (!comparisonMode) {
+      getScenarioScore({
+        city: selectedCity,
+        year: selectedYear,
+        warming: activeWarming,
+        season: selectedSeason,
+        overlayTypes: activeLayers,
+        localUrbanCell,
+      })
+        .then((nextScenarioScore) => {
+          if (cancelled) {
+            return;
+          }
+          setScenarioScore(nextScenarioScore);
+          setInspectedScenarioScore(nextScenarioScore);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setApiError(
+              "Backend data is temporarily unavailable. Showing the latest loaded scenario.",
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setLoadingState((current) => ({
+              ...current,
+              scenario: false,
+              explanation: false,
+            }));
+          }
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
     Promise.all([
       getScenarioScore({
         city: selectedCity,
@@ -530,6 +619,7 @@ export default function MapPage() {
     };
   }, [
     activeWarming,
+    comparisonMode,
     inspectedScenarioConfig.season,
     inspectedScenarioConfig.overlays,
     inspectedScenarioConfig.warming,
@@ -633,6 +723,111 @@ export default function MapPage() {
   useEffect(() => {
     setSelectedClimateCell(null);
   }, [climateOverlayEnabled, regionalMapping]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!isBengaluruPilotActive) {
+      setUrbanIntelligence(null);
+      setUrbanVulnerability(null);
+      setUrbanWeather(null);
+      setSelectedUrbanH3CellId(null);
+      setUrbanH3Loading(false);
+      return;
+    }
+
+    const queryTarget =
+      regionalMapping?.inputLocation &&
+      isBengaluruPilotLocation(regionalMapping.inputLocation)
+        ? regionalMapping.inputLocation
+        : selectedCity.name;
+    const cellLimit = urbanH3Resolution <= 6 ? 160 : 350;
+
+    setUrbanH3Loading(true);
+    Promise.all([
+      getUrbanIntelligence({
+        location: queryTarget,
+        year: selectedYear,
+        warming: activeWarming,
+        season: selectedSeason,
+        h3Resolution: urbanH3Resolution,
+        limit: cellLimit,
+      }),
+      getUrbanVulnerability({
+        location: queryTarget,
+        year: selectedYear,
+        warming: activeWarming,
+        season: selectedSeason,
+        h3Resolution: urbanH3Resolution,
+        limit: cellLimit,
+      }),
+      getUrbanWeather({
+        location: queryTarget,
+        h3Resolution: urbanH3Resolution,
+        limit: cellLimit,
+      }).catch(() => null),
+    ])
+      .then(([intelResp, vulnResp, weatherResp]) => {
+        if (cancelled) {
+          return;
+        }
+        setUrbanIntelligence(intelResp.supported ? intelResp : null);
+        setUrbanVulnerability(vulnResp.supported ? vulnResp : null);
+        setUrbanWeather(weatherResp && weatherResp.supported ? weatherResp : null);
+        const targetLat = regionalMapping?.latitude ?? selectedCity.latitude;
+        const targetLon = regionalMapping?.longitude ?? selectedCity.longitude;
+        const isSpecificNeighborhood =
+          queryTarget.trim().toLowerCase() !== "bangalore" &&
+          queryTarget.trim().toLowerCase() !== "bengaluru";
+        if (isSpecificNeighborhood && vulnResp.cells.length > 0) {
+          let nearestCell = vulnResp.cells[0];
+          let minSqDist = Number.POSITIVE_INFINITY;
+          for (const c of vulnResp.cells) {
+            const dLat = c.centroid_latitude - targetLat;
+            const dLon = c.centroid_longitude - targetLon;
+            const sq = dLat * dLat + dLon * dLon;
+            if (sq < minSqDist) {
+              minSqDist = sq;
+              nearestCell = c;
+            }
+          }
+          setSelectedUrbanH3CellId(nearestCell.h3_cell_id);
+        } else {
+          setSelectedUrbanH3CellId((currentId) => {
+            if (
+              currentId &&
+              vulnResp.cells.some((c) => c.h3_cell_id === currentId)
+            ) {
+              return currentId;
+            }
+            return null;
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setUrbanIntelligence(null);
+          setUrbanVulnerability(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setUrbanH3Loading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeWarming,
+    isBengaluruPilotActive,
+    regionalMapping?.inputLocation,
+    selectedCity.name,
+    selectedSeason,
+    selectedYear,
+    urbanH3Resolution,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1452,12 +1647,31 @@ export default function MapPage() {
           transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
           className="relative min-h-[520px] overflow-hidden rounded-lg border border-white/10 bg-slate-950/55 shadow-[0_30px_110px_rgba(0,0,0,0.5)] backdrop-blur-xl lg:col-start-2 lg:row-span-2 lg:h-[calc(100vh-3rem)] lg:min-h-0"
         >
-          <div className="absolute bottom-5 left-5 z-30 rounded-lg border border-white/10 bg-black/45 px-4 py-3 backdrop-blur-2xl">
-            <p className="text-sm text-white/75">Live Mapbox viewport</p>
-            <p className="mt-1 text-xs text-white/40">
-              Dark map / dummy intelligence layer
-            </p>
-          </div>
+          {isBengaluruPilotActive ? (
+            <BengaluruH3Inspector
+              enabled={urbanH3Enabled}
+              onToggleEnabled={() =>
+                setUrbanH3Enabled((currentValue) => !currentValue)
+              }
+              activeLayer={urbanH3Layer}
+              onSelectLayer={setUrbanH3Layer}
+              h3Resolution={urbanH3Resolution}
+              onSelectResolution={setUrbanH3Resolution}
+              loading={urbanH3Loading}
+              vulnerabilityResponse={urbanVulnerability}
+              intelligenceResponse={urbanIntelligence}
+              weatherResponse={urbanWeather}
+              selectedCellId={selectedUrbanH3CellId}
+              onSelectCellId={setSelectedUrbanH3CellId}
+            />
+          ) : (
+            <div className="absolute bottom-5 left-5 z-30 rounded-lg border border-white/10 bg-black/45 px-4 py-3 backdrop-blur-2xl">
+              <p className="text-sm text-white/75">Live Mapbox viewport</p>
+              <p className="mt-1 text-xs text-white/40">
+                Global regional climate mode (select Bangalore/Whitefield for H3 pilot)
+              </p>
+            </div>
+          )}
 
           <SearchScenarioBar
             mode={scenarioMode}
@@ -1595,6 +1809,12 @@ export default function MapPage() {
                       season: scenarioA.season,
                     })
                   }
+                  urbanH3Enabled={isBengaluruPilotActive && urbanH3Enabled}
+                  urbanH3Cells={urbanVulnerability?.cells ?? []}
+                  urbanWeatherCells={urbanWeather?.cells ?? []}
+                  urbanH3Layer={urbanH3Layer}
+                  selectedUrbanH3CellId={selectedUrbanH3CellId}
+                  onSelectUrbanH3Cell={setSelectedUrbanH3CellId}
                   onSelectCity={selectCity}
                   onInspectArea={inspectArea}
                 />
@@ -1634,6 +1854,12 @@ export default function MapPage() {
                       season: scenarioB.season,
                     })
                   }
+                  urbanH3Enabled={isBengaluruPilotActive && urbanH3Enabled}
+                  urbanH3Cells={urbanVulnerability?.cells ?? []}
+                  urbanWeatherCells={urbanWeather?.cells ?? []}
+                  urbanH3Layer={urbanH3Layer}
+                  selectedUrbanH3CellId={selectedUrbanH3CellId}
+                  onSelectUrbanH3Cell={setSelectedUrbanH3CellId}
                   onSelectCity={selectCity}
                   onInspectArea={inspectArea}
                 />
@@ -1660,6 +1886,12 @@ export default function MapPage() {
                   season: selectedSeason,
                 })
               }
+              urbanH3Enabled={isBengaluruPilotActive && urbanH3Enabled}
+              urbanH3Cells={urbanVulnerability?.cells ?? []}
+              urbanWeatherCells={urbanWeather?.cells ?? []}
+              urbanH3Layer={urbanH3Layer}
+              selectedUrbanH3CellId={selectedUrbanH3CellId}
+              onSelectUrbanH3Cell={setSelectedUrbanH3CellId}
               onSelectCity={selectCity}
               onInspectArea={inspectArea}
             />

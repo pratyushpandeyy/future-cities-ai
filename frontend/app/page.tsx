@@ -7,53 +7,53 @@ import CityCard, { type CityCardData } from "@/components/CityCard";
 
 const cities: CityCardData[] = [
   {
-    name: "Mumbai",
-    livabilityScore: 82,
-    heatRisk: "High",
-    floodRisk: "Elevated",
-    greenCover: "14%",
-    culturalImpactNote:
-      "Coastal resilience and transit density shape a fast-moving creative economy.",
-    accent: "bg-cyan-400/20",
-  },
-  {
-    name: "Bangalore",
+    name: "Bengaluru Central",
     livabilityScore: 88,
     heatRisk: "Medium",
     floodRisk: "Moderate",
     greenCover: "22%",
     culturalImpactNote:
-      "Innovation corridors expand around lakes, gardens, and mixed-use tech districts.",
+      "Cubbon Park and legacy canopy corridors buffer central plateau blocks against afternoon thermal spikes.",
     accent: "bg-emerald-400/20",
   },
   {
-    name: "Madrid",
-    livabilityScore: 91,
-    heatRisk: "Rising",
-    floodRisk: "Low",
-    greenCover: "31%",
-    culturalImpactNote:
-      "Public plazas and shaded mobility routes support a warmer civic rhythm.",
-    accent: "bg-rose-400/20",
-  },
-  {
-    name: "Istanbul",
-    livabilityScore: 79,
-    heatRisk: "Medium",
-    floodRisk: "Variable",
-    greenCover: "18%",
-    culturalImpactNote:
-      "Historic layers meet adaptive waterfront planning across two continents.",
-    accent: "bg-amber-300/20",
-  },
-  {
-    name: "Manchester",
-    livabilityScore: 86,
-    heatRisk: "Low",
+    name: "Whitefield",
+    livabilityScore: 76,
+    heatRisk: "Elevated",
     floodRisk: "Moderate",
-    greenCover: "27%",
+    greenCover: "14%",
     culturalImpactNote:
-      "Regenerated industrial zones evolve into music, media, and green mobility hubs.",
+      "Rapid eastern IT corridor built-up growth drives surface heat sensitivity; prioritized for BCARP cool roofs and lake buffers.",
+    accent: "bg-amber-400/20",
+  },
+  {
+    name: "Jayanagar",
+    livabilityScore: 90,
+    heatRisk: "Low",
+    floodRisk: "Low",
+    greenCover: "34%",
+    culturalImpactNote:
+      "Mature street-tree canopy and park proximity provide one of Bengaluru's strongest neighborhood thermal buffers.",
+    accent: "bg-emerald-400/20",
+  },
+  {
+    name: "Koramangala",
+    livabilityScore: 82,
+    heatRisk: "Medium",
+    floodRisk: "Elevated",
+    greenCover: "21%",
+    culturalImpactNote:
+      "High walkability and street connectivity along the K&C valley corridor require blue-green stormwater resilience.",
+    accent: "bg-cyan-400/20",
+  },
+  {
+    name: "Hebbal",
+    livabilityScore: 85,
+    heatRisk: "Medium",
+    floodRisk: "Moderate",
+    greenCover: "26%",
+    culturalImpactNote:
+      "Northern lake chain and growth corridors combine moderate evaporative cooling with transit accessibility.",
     accent: "bg-sky-300/20",
   },
 ];
@@ -144,7 +144,7 @@ export default function Home() {
               href="/map"
               className="inline-flex rounded-full bg-white px-8 py-4 font-semibold text-black"
             >
-              Enter the Map
+              Enter Bengaluru H3 Map
             </Link>
           </motion.div>
 
@@ -155,7 +155,15 @@ export default function Home() {
             transition={{ delay: 1.8 }}
             className="mt-16 flex flex-wrap justify-center gap-4 text-sm text-gray-500"
           >
-            {["Mumbai", "Madrid", "Istanbul", "Manchester", "Bangalore"].map(
+            {[
+              "Bengaluru",
+              "Whitefield",
+              "Koramangala",
+              "Jayanagar",
+              "Indiranagar",
+              "Hebbal",
+              "Electronic City",
+            ].map(
               (city) => (
                 <motion.span
                   key={city}
@@ -184,14 +192,15 @@ export default function Home() {
             className="mx-auto max-w-3xl text-center"
           >
             <p className="text-xs font-medium uppercase tracking-[0.34em] text-cyan-200/60">
-              City Intelligence Preview
+              Bengaluru H3 Urban Intelligence Pilot
             </p>
             <h2 className="mt-5 text-4xl font-semibold tracking-normal text-white md:text-6xl">
-              Simulated signals for tomorrow&apos;s urban decisions
+              Neighborhood-scale signals for tomorrow&apos;s Bengaluru
             </h2>
             <p className="mx-auto mt-5 max-w-2xl text-base leading-8 text-white/48 md:text-lg">
-              A lightweight preview of AI-scored livability, climate pressure,
-              green infrastructure, and cultural momentum across global cities.
+              High-resolution H3 hexagonal intelligence combining 10m ESA
+              WorldCover, 100m WorldPop 2020, OSMnx street networks, WorldClim
+              CMIP6 projections, and live hyper-local weather across Bengaluru.
             </p>
           </motion.div>
 
