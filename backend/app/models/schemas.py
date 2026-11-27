@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from datetime import datetime
 
 
@@ -47,6 +47,16 @@ class ScoreBreakdown(BaseModel):
     time_of_day_modifier: str
 
 
+class ComponentIndex(BaseModel):
+    score: int
+    label: str
+    reasoning: str | None = None
+    features_used: list[str]
+    fallback_features: list[str]
+    confidence: str
+    explanation: str
+
+
 class ClimateRasterSample(BaseModel):
     sampled_value: float
     grid_cell_id: str
@@ -81,6 +91,31 @@ class ClimateDataEvidence(BaseModel):
     dataset_resolution: str | None = None
     cache_hit: bool = False
     warning: str | None = None
+
+
+class ScientificSource(BaseModel):
+    provider: str | None = None
+    dataset: str | None = None
+    variables: list[str] = Field(default_factory=list)
+    sampling_method: str | None = None
+    temporal_coverage: str | None = None
+    spatial_resolution: str | None = None
+    confidence: str | None = None
+    fallback: bool = False
+
+
+class EvidenceSummary(BaseModel):
+    variables_used: list[str] = Field(default_factory=list)
+    provider_names: list[str] = Field(default_factory=list)
+    dataset_names: list[str] = Field(default_factory=list)
+    confidence: str
+    fallback_explanation: str
+    sampling_methods: list[str] = Field(default_factory=list)
+    temporal_coverage: list[str] = Field(default_factory=list)
+    spatial_resolution: list[str] = Field(default_factory=list)
+    evidence_quality_score: int
+    scientific_sources: list[ScientificSource] = Field(default_factory=list)
+    confidence_notes: list[str] = Field(default_factory=list)
 
 
 class ClimateProviderStatus(BaseModel):
@@ -341,35 +376,84 @@ class KnowledgeChunk(BaseModel):
     source: KnowledgeSource
     tags: list[str] = Field(default_factory=list)
     relevance_score: float
+    hazard: str | None = None
+    geography: str | None = None
+    climate_variable: str | None = None
+    time_horizon: str | None = None
+    publisher: str | None = None
+    source_url: str | None = None
+    publication_year: int | None = None
+    credibility_tier: str | None = None
+    metadata: dict[str, object] = Field(default_factory=dict)
 
 
 class RAGQueryRequest(BaseModel):
-    query_text: str = Field(min_length=1, max_length=2000)
+    query_text: str | None = Field(default=None, max_length=2000)
+    query: str | None = Field(default=None, max_length=2000)
     location: str | None = None
     climate_region_type: str | None = None
     season: str | None = None
     risks: list[str] = Field(default_factory=list)
+    hazard_types: list[str] = Field(default_factory=list)
     max_chunks: int = Field(default=5, ge=1, le=10)
+    top_k: int | None = Field(default=None, ge=1, le=10)
+
+    @model_validator(mode="after")
+    def normalize_rag_query(self) -> "RAGQueryRequest":
+        if self.query_text is None and self.query is not None:
+            self.query_text = self.query.strip()
+        elif self.query_text is not None:
+            self.query_text = self.query_text.strip()
+
+        if not self.query_text:
+            raise ValueError("Either query_text or query is required.")
+
+        if self.top_k is not None:
+            self.max_chunks = self.top_k
+
+        if self.hazard_types:
+            existing_risks = {risk.lower() for risk in self.risks}
+            self.risks.extend(
+                hazard
+                for hazard in self.hazard_types
+                if hazard.lower() not in existing_risks
+            )
+
+        return self
 
 
 class RAGQueryResponse(BaseModel):
     query_text: str
     retrieval_mode: str
     chunks: list[KnowledgeChunk]
+    retrieved_chunks: list[KnowledgeChunk] = Field(default_factory=list)
+    metadata: dict[str, object] = Field(default_factory=dict)
     grounding_summary: str
 
 
 class AdvisorResponse(BaseModel):
     interpreted_query: str
     extracted_inputs: AdvisorExtractedInputs
+    extracted_constraints: dict[str, object] = Field(default_factory=dict)
     primary_location_score: "ScenarioScoreResponse"
     evidence_bundle: AdvisorEvidenceBundle
     system_audit: AdvisorSystemAudit
     retrieved_knowledge: list[KnowledgeChunk] = Field(default_factory=list)
     rag_grounding_summary: str | None = None
+    raw_feature_summary: dict[str, object] = Field(default_factory=dict)
+    component_indices: dict[str, ComponentIndex] = Field(default_factory=dict)
+    final_scores: dict[str, object] = Field(default_factory=dict)
+    evidence_quality: dict[str, object] = Field(default_factory=dict)
+    retrieved_evidence_summary: str | None = None
+    numeric_evidence: dict[str, object] = Field(default_factory=dict)
+    urban_h3_evidence: dict[str, object] | None = None
+    model_outputs: dict[str, object] = Field(default_factory=dict)
+    retrieved_context: dict[str, object] = Field(default_factory=dict)
+    ai_reasoning: dict[str, object] = Field(default_factory=dict)
     recommendation_summary: str
     key_risks: list[str]
     suggested_comparison_locations: list[RecommendedRegion]
+    comparison_candidates: list[RecommendedRegion] = Field(default_factory=list)
     fallback_locations: list[RecommendedRegion]
     human_explanation: "ExplanationResponse"
     confidence_note: str
@@ -388,10 +472,12 @@ class ExplanationRequest(BaseModel):
     flood_risk: str
     outdoor_comfort: str
     dominant_risk_driver: str
+    user_query: str | None = None
     selected_grid_cell: ClimateCellDetailResponse | None = None
     interaction_summary: ClimateInteractionResponse | None = None
     retrieved_knowledge: list[KnowledgeChunk] = Field(default_factory=list)
     rag_grounding_summary: str | None = None
+    evidence_package: dict[str, object] | None = None
 
 
 class ExplanationResponse(BaseModel):
@@ -426,6 +512,11 @@ class ScenarioScoreResponse(BaseModel):
     model_confidence: str | None = None
     feature_schema_version: str | None = None
     model_inputs_used: list[str] = Field(default_factory=list)
+    component_indices: dict[str, ComponentIndex] = Field(default_factory=dict)
+    evidence_summary: EvidenceSummary | None = None
+    scientific_sources: list[ScientificSource] = Field(default_factory=list)
+    confidence_notes: list[str] = Field(default_factory=list)
+    ai_evidence_package: dict[str, object] = Field(default_factory=dict)
     summary: str
 
 
@@ -462,6 +553,458 @@ class RegionBoundaryResponse(BaseModel):
     db_boundary_id: int | None = None
     polygon: list[list[float]]
     geojson: dict[str, object] | None = None
+
+
+class UrbanGridCell(BaseModel):
+    h3_cell_id: str
+    centroid_latitude: float
+    centroid_longitude: float
+    polygon: list[list[float]]
+    parent_city: str
+    boundary_id: int | None = None
+    resolution: int
+
+
+class UrbanGridResponse(BaseModel):
+    location: str
+    supported: bool
+    parent_city: str | None = None
+    boundary_id: int | None = None
+    boundary_name: str | None = None
+    boundary_source: str | None = None
+    resolution: int | None = None
+    cell_count: int
+    cells: list[UrbanGridCell] = Field(default_factory=list)
+    generation_mode: str
+    cache_key: str | None = None
+    message: str | None = None
+
+
+class UrbanNetworkFeature(BaseModel):
+    h3_cell_id: str
+    road_length_m: float | None = None
+    road_density: float | None = None
+    node_count: int | None = None
+    edge_count: int | None = None
+    intersection_count: int | None = None
+    intersection_density: float | None = None
+    average_node_degree: float | None = None
+    dead_end_count: int | None = None
+    network_connectivity_score: int | None = None
+    nearest_hospital_distance_m: float | None = None
+    nearest_park_distance_m: float | None = None
+    distance_method: str | None = None
+
+
+class UrbanNetworkResponse(BaseModel):
+    location: str
+    supported: bool
+    network_source: str | None = None
+    graph_metadata: dict[str, object] = Field(default_factory=dict)
+    cell_features: list[UrbanNetworkFeature] = Field(default_factory=list)
+    data_quality: str
+    warnings: list[str] = Field(default_factory=list)
+    generation_time_ms: float | None = None
+    cache_metadata: dict[str, object] = Field(default_factory=dict)
+    message: str | None = None
+
+
+class UrbanFeatureValue(BaseModel):
+    value: float | str | None = None
+    unit: str | None = None
+    provider: str
+    publisher: str | None = None
+    dataset: str | None = None
+    reference_year: int | None = None
+    native_spatial_resolution: str | None = None
+    retrieval_mode: str
+    sampling_method: str
+    aggregation_method: str | None = None
+    confidence: str
+    fallback: bool
+    unavailable: bool = False
+    features_used: list[str] = Field(default_factory=list)
+    method: str | None = None
+
+
+class UrbanEnvironmentCellFeatures(BaseModel):
+    h3_cell_id: str
+    centroid_latitude: float
+    centroid_longitude: float
+    green_cover_fraction: UrbanFeatureValue | None = None
+    built_up_fraction: UrbanFeatureValue | None = None
+    water_fraction: UrbanFeatureValue | None = None
+    bare_land_fraction: UrbanFeatureValue | None = None
+    dominant_land_cover: UrbanFeatureValue | None = None
+    land_cover_entropy: UrbanFeatureValue | None = None
+    mean_elevation_m: UrbanFeatureValue | None = None
+    min_elevation_m: UrbanFeatureValue | None = None
+    max_elevation_m: UrbanFeatureValue | None = None
+    elevation_range_m: UrbanFeatureValue | None = None
+    terrain_variability_index: UrbanFeatureValue | None = None
+    population_density_per_km2: UrbanFeatureValue | None = None
+    estimated_population: UrbanFeatureValue | None = None
+    imperviousness_proxy: UrbanFeatureValue | None = None
+    green_buffer_score: UrbanFeatureValue | None = None
+    urban_heat_retention_proxy: UrbanFeatureValue | None = None
+
+
+class UrbanEnvironmentResponse(BaseModel):
+    location: str
+    supported: bool
+    h3_resolution: int | None = None
+    cell_count: int
+    environment_source_summary: dict[str, object] = Field(default_factory=dict)
+    population_source_summary: dict[str, object] = Field(default_factory=dict)
+    cell_features: list[UrbanEnvironmentCellFeatures] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    data_quality: str
+    generation_time_ms: float | None = None
+    cache_metadata: dict[str, object] = Field(default_factory=dict)
+    message: str | None = None
+
+
+class UrbanClimateFeatureValue(BaseModel):
+    value: float | None = None
+    unit: str | None = None
+    provider: str
+    dataset: str | None = None
+    variable: str
+    scenario: str | None = None
+    model: str | None = None
+    requested_year: int
+    resolved_climate_period: str | None = None
+    climatological_period: str | None = None
+    month: int | None = None
+    native_spatial_resolution: str | None = None
+    h3_resolution: int
+    grid_cell_id: str | None = None
+    source_path: str | None = None
+    retrieval_mode: str
+    sampling_method: str
+    confidence: str
+    fallback: bool
+    unavailable: bool = False
+    features_used: list[str] = Field(default_factory=list)
+    method: str | None = None
+
+
+class UrbanClimateCellFeatures(BaseModel):
+    h3_cell_id: str
+    centroid_latitude: float
+    centroid_longitude: float
+    future_tmax_c: UrbanClimateFeatureValue | None = None
+    future_tmin_c: UrbanClimateFeatureValue | None = None
+    future_precipitation_mm: UrbanClimateFeatureValue | None = None
+    relative_humidity_pct: UrbanClimateFeatureValue | None = None
+    wind_speed: UrbanClimateFeatureValue | None = None
+    solar_radiation: UrbanClimateFeatureValue | None = None
+    daytime_heat_exposure: UrbanClimateFeatureValue | None = None
+    nighttime_heat_exposure: UrbanClimateFeatureValue | None = None
+    thermal_range: UrbanClimateFeatureValue | None = None
+    precipitation_exposure: UrbanClimateFeatureValue | None = None
+    precipitation_change_pct: UrbanClimateFeatureValue | None = None
+
+
+class UrbanClimateResponse(BaseModel):
+    location: str
+    supported: bool
+    year: int | None = None
+    scenario: str | None = None
+    model: str | None = None
+    season: str | None = None
+    month: int | None = None
+    warming_level: float | None = None
+    h3_resolution: int | None = None
+    climate_native_resolution: str | None = None
+    resolved_climate_period: str | None = None
+    climate_sampling_method: str | None = None
+    cell_count: int
+    climate_source_summary: dict[str, object] = Field(default_factory=dict)
+    cell_features: list[UrbanClimateCellFeatures] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    data_quality: str
+    generation_time_ms: float | None = None
+    cache_metadata: dict[str, object] = Field(default_factory=dict)
+    message: str | None = None
+
+
+class UrbanIntelligencePopulationFeatures(BaseModel):
+    population_density_per_km2: UrbanFeatureValue | None = None
+    estimated_population: UrbanFeatureValue | None = None
+
+
+class UrbanIntelligenceCellCompleteness(BaseModel):
+    network_available: bool
+    land_cover_available: bool
+    elevation_available: bool
+    population_available: bool
+    climate_available: bool
+    available_layer_count: int
+    total_layer_count: int = 5
+    completeness_ratio: float
+    missing_layers: list[str] = Field(default_factory=list)
+
+
+class UrbanIntelligenceCellPackage(BaseModel):
+    h3_cell_id: str
+    parent_city: str
+    boundary_id: int | None = None
+    resolution: int
+    centroid_latitude: float
+    centroid_longitude: float
+    polygon: list[list[float]]
+    network: UrbanNetworkFeature | None = None
+    environment: UrbanEnvironmentCellFeatures | None = None
+    population: UrbanIntelligencePopulationFeatures | None = None
+    climate: UrbanClimateCellFeatures | None = None
+    completeness: UrbanIntelligenceCellCompleteness
+
+
+class UrbanIntelligenceSummary(BaseModel):
+    requested_cell_count: int
+    joined_cell_count: int
+    join_key: str = "h3_cell_id"
+    join_method: str = "exact_h3_cell_id_lookup"
+    layer_coverage_counts: dict[str, int] = Field(default_factory=dict)
+    layer_coverage_ratios: dict[str, float] = Field(default_factory=dict)
+    unmatched_layer_cell_ids: dict[str, list[str]] = Field(default_factory=dict)
+    overall_completeness_ratio: float = 0.0
+
+
+class UrbanIntelligenceResponse(BaseModel):
+    location: str
+    supported: bool
+    parent_city: str | None = None
+    boundary_name: str | None = None
+    boundary_source: str | None = None
+    year: int | None = None
+    scenario: str | None = None
+    model: str | None = None
+    season: str | None = None
+    warming_level: float | None = None
+    h3_resolution: int | None = None
+    climate_native_resolution: str | None = None
+    resolved_climate_period: str | None = None
+    cell_count: int
+    join_summary: UrbanIntelligenceSummary | None = None
+    source_summaries: dict[str, object] = Field(default_factory=dict)
+    cells: list[UrbanIntelligenceCellPackage] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    data_quality: str
+    generation_time_ms: float | None = None
+    cache_metadata: dict[str, object] = Field(default_factory=dict)
+    message: str | None = None
+
+
+class UrbanVulnerabilityComponentIndex(BaseModel):
+    index_key: str
+    title: str
+    ipcc_dimension: str
+    score: float | None = None
+    normalized_value: float | None = None
+    label: str
+    directionality: str
+    is_proxy: bool
+    unavailable: bool = False
+    confidence: str
+    formula: str
+    normalization_method: str
+    inputs_used: dict[str, float | int | str | None] = Field(default_factory=dict)
+    missing_inputs: list[str] = Field(default_factory=list)
+    reference_period_or_year: str | None = None
+    native_spatial_resolution: str | None = None
+    caveats: list[str] = Field(default_factory=list)
+
+
+class UrbanCompositeSensitivityRegime(BaseModel):
+    regime_key: str
+    description: str
+    weights: dict[str, float] = Field(default_factory=dict)
+    score: float | None = None
+    label: str
+
+
+class UrbanCompositeVulnerabilityIndex(BaseModel):
+    index_key: str = "urban_heat_vulnerability_index"
+    title: str = "Bengaluru Neighborhood Thermal Vulnerability Index"
+    score: float | None = None
+    label: str
+    directionality: str = "higher_is_more_vulnerable"
+    unavailable: bool = False
+    confidence: str
+    conceptual_framing: str = (
+        "vulnerability combines climate hazard, baseline population exposure, "
+        "and land-cover thermal sensitivity, moderated by green and network adaptive capacity"
+    )
+    formula: str
+    base_weights: dict[str, float] = Field(default_factory=dict)
+    active_weights: dict[str, float] = Field(default_factory=dict)
+    omitted_dimensions: list[str] = Field(default_factory=list)
+    component_scores_used: dict[str, float | None] = Field(default_factory=dict)
+    sensitivity_regimes: list[UrbanCompositeSensitivityRegime] = Field(default_factory=list)
+    sensitivity_min_score: float | None = None
+    sensitivity_max_score: float | None = None
+    sensitivity_score_spread: float | None = None
+    caveats: list[str] = Field(default_factory=list)
+
+
+class UrbanBiometeorologyMetrics(BaseModel):
+    air_temperature_c: float | None = None
+    nighttime_temperature_c: float | None = None
+    assumed_relative_humidity_pct: float = 48.0
+    assumed_wind_speed_10m_ms: float = 2.0
+    wet_bulb_temperature_c: float | None = None
+    unshaded_mean_radiant_temperature_c: float | None = None
+    shaded_mean_radiant_temperature_c: float | None = None
+    effective_mean_radiant_temperature_c: float | None = None
+    utci_unshaded_c: float | None = None
+    utci_tree_shaded_c: float | None = None
+    utci_cell_effective_c: float | None = None
+    utci_stress_category: str = "Unavailable"
+    canopy_cooling_delta_utci_c: float | None = None
+    nocturnal_uhi_increment_c: float | None = None
+    unavailable: bool = False
+    is_parameterized_approximation: bool = True
+    methodology_note: str = (
+        "Psychrometric Wet-Bulb Temperature (Stull 2011) and parameterized Universal Thermal "
+        "Climate Index (UTCI, °C) combining WorldClim CMIP6 2.5-arc-min air temperature with "
+        "10m ESA WorldCover radiant load (unshaded impervious vs. tree-shaded canopy)."
+    )
+
+
+class UrbanLivingRoomArchetypeEstimate(BaseModel):
+    archetype_key: str
+    archetype_label: str
+    roof_albedo: float
+    peak_indoor_operative_temp_c: float | None = None
+    nighttime_indoor_temp_c: float | None = None
+    sleep_disruption_hours_above_26c: float | None = None
+    indoor_heat_stress_label: str = "Unavailable"
+    cool_roof_temp_reduction_c: float | None = None
+
+
+class UrbanLivingRoomSimulation(BaseModel):
+    default_archetype_key: str = "top_floor_uninsulated_rcc"
+    archetypes: dict[str, UrbanLivingRoomArchetypeEstimate] = Field(default_factory=dict)
+    cool_roof_savings_c: float | None = None
+    canopy_plus_cool_roof_savings_c: float | None = None
+    who_sleep_threshold_c: float = 26.0
+    unavailable: bool = False
+    is_first_order_rc_model: bool = True
+    methodology_note: str = (
+        "KIT-inspired first-order RC building envelope thermal balance model estimating indoor "
+        "operative temperatures (°C) without active AC across 4 Bengaluru building archetypes, "
+        "nocturnal sleep-disruption hours above 26°C, and BCARP 2023 cool-roof retrofit savings."
+    )
+
+
+class UrbanCellVulnerabilityPackage(BaseModel):
+    h3_cell_id: str
+    parent_city: str
+    resolution: int
+    centroid_latitude: float
+    centroid_longitude: float
+    polygon: list[list[float]]
+    heat_hazard_index: UrbanVulnerabilityComponentIndex
+    heat_sensitivity_proxy_index: UrbanVulnerabilityComponentIndex
+    green_cooling_capacity_index: UrbanVulnerabilityComponentIndex
+    network_accessibility_index: UrbanVulnerabilityComponentIndex
+    population_exposure_index: UrbanVulnerabilityComponentIndex
+    flood_hazard_index: UrbanVulnerabilityComponentIndex
+    composite_heat_vulnerability: UrbanCompositeVulnerabilityIndex
+    biometeorology: UrbanBiometeorologyMetrics | None = None
+    living_room_simulation: UrbanLivingRoomSimulation | None = None
+    completeness: UrbanIntelligenceCellCompleteness
+
+
+class UrbanVulnerabilityCoverageSummary(BaseModel):
+    total_cells: int
+    component_coverage_counts: dict[str, int] = Field(default_factory=dict)
+    component_coverage_ratios: dict[str, float] = Field(default_factory=dict)
+    mean_composite_score: float | None = None
+    min_composite_score: float | None = None
+    max_composite_score: float | None = None
+    mean_sensitivity_spread: float | None = None
+    rank_stability_spearman_min: float | None = None
+    rank_stability_summary: str | None = None
+
+
+class UrbanVulnerabilityResponse(BaseModel):
+    location: str
+    supported: bool
+    parent_city: str | None = None
+    boundary_name: str | None = None
+    boundary_source: str | None = None
+    year: int | None = None
+    scenario: str | None = None
+    model: str | None = None
+    season: str | None = None
+    warming_level: float | None = None
+    h3_resolution: int | None = None
+    climate_native_resolution: str | None = None
+    resolved_climate_period: str | None = None
+    cell_count: int
+    methodology: dict[str, object] = Field(default_factory=dict)
+    coverage_summary: UrbanVulnerabilityCoverageSummary | None = None
+    cells: list[UrbanCellVulnerabilityPackage] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    data_quality: str
+    generation_time_ms: float | None = None
+    cache_metadata: dict[str, object] = Field(default_factory=dict)
+    message: str | None = None
+
+
+class UrbanWeatherCellNowcast(BaseModel):
+    h3_cell_id: str
+    centroid_latitude: float
+    centroid_longitude: float
+    observed_at_iso: str | None = None
+    temperature_2m_c: float | None = None
+    apparent_temperature_c: float | None = None
+    relative_humidity_pct: float | None = None
+    precipitation_mm: float | None = None
+    rain_mm: float | None = None
+    showers_mm: float | None = None
+    wind_speed_10m_kmh: float | None = None
+    weather_code: int | None = None
+    weather_label: str | None = None
+    is_raining: bool = False
+    rain_intensity_score: float | None = None
+    live_heat_score: float | None = None
+    unavailable: bool = False
+
+
+class UrbanWeatherSummary(BaseModel):
+    total_cells: int
+    available_cells: int
+    raining_cell_count: int
+    raining_fraction: float
+    max_precipitation_mm: float | None = None
+    wettest_cell_id: str | None = None
+    min_temperature_c: float | None = None
+    max_temperature_c: float | None = None
+    mean_temperature_c: float | None = None
+    spatial_rain_divergence_note: str | None = None
+
+
+class UrbanWeatherResponse(BaseModel):
+    location: str
+    supported: bool
+    parent_city: str | None = None
+    h3_resolution: int | None = None
+    provider: str = "open_meteo_current_forecast"
+    dataset: str = "Open-Meteo Multi-Point Live Weather Nowcast"
+    native_spatial_resolution: str = "~1-11 km meteorological model + DEM downscaling"
+    temporal_semantics: str = "live_current_nowcast_15min"
+    cell_count: int
+    summary: UrbanWeatherSummary | None = None
+    cells: list[UrbanWeatherCellNowcast] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    data_quality: str
+    generation_time_ms: float | None = None
+    cache_metadata: dict[str, object] = Field(default_factory=dict)
+    message: str | None = None
 
 
 class SpatialResolveRequest(BaseModel):
@@ -547,6 +1090,8 @@ class ClimateFeatureVector(BaseModel):
     data_completeness: float
     confidence: str
     feature_schema_version: str
+    feature_metadata: dict[str, dict[str, object]] = Field(default_factory=dict)
+    feature_categories: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class ClimateModelPrediction(BaseModel):

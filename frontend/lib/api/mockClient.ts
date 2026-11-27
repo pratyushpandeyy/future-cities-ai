@@ -266,14 +266,25 @@ export interface AdvisorExtractedInputs {
 export interface AdvisorResult {
   interpretedQuery: string;
   extractedInputs: AdvisorExtractedInputs;
+  extractedConstraints: Record<string, unknown>;
   primaryLocationScore: ScenarioScoreResult;
   evidenceBundle: AdvisorEvidenceBundle;
   systemAudit: AdvisorSystemAudit;
   retrievedKnowledge: KnowledgeChunk[];
   ragGroundingSummary: string | null;
+  rawFeatureSummary: Record<string, unknown>;
+  componentIndices: Record<string, unknown>;
+  finalScores: Record<string, unknown>;
+  evidenceQuality: Record<string, unknown>;
+  retrievedEvidenceSummary: string | null;
+  numericEvidence: Record<string, unknown>;
+  modelOutputs: Record<string, unknown>;
+  retrievedContext: Record<string, unknown>;
+  aiReasoning: Record<string, unknown>;
   recommendationSummary: string;
   keyRisks: string[];
   suggestedComparisonLocations: RecommendedRegion[];
+  comparisonCandidates: RecommendedRegion[];
   fallbackLocations: RecommendedRegion[];
   humanExplanation: AIExplanation;
   confidenceNote: string;
@@ -304,6 +315,7 @@ export interface KnowledgeChunk {
   source: KnowledgeSource;
   tags: string[];
   relevanceScore: number;
+  metadata: Record<string, unknown>;
 }
 
 export interface AdvisorEvidenceBundle {
@@ -669,6 +681,7 @@ interface ApiAdvisorExtractedInputs {
 interface ApiAdvisorResult {
   interpreted_query: string;
   extracted_inputs: ApiAdvisorExtractedInputs;
+  extracted_constraints?: Record<string, unknown>;
   primary_location_score: ApiScenarioScoreResult;
   evidence_bundle: {
     model_version: string | null;
@@ -707,11 +720,22 @@ interface ApiAdvisorResult {
     };
     tags: string[];
     relevance_score: number;
+    metadata?: Record<string, unknown>;
   }[];
   rag_grounding_summary: string | null;
+  raw_feature_summary?: Record<string, unknown>;
+  component_indices?: Record<string, unknown>;
+  final_scores?: Record<string, unknown>;
+  evidence_quality?: Record<string, unknown>;
+  retrieved_evidence_summary?: string | null;
+  numeric_evidence?: Record<string, unknown>;
+  model_outputs?: Record<string, unknown>;
+  retrieved_context?: Record<string, unknown>;
+  ai_reasoning?: Record<string, unknown>;
   recommendation_summary: string;
   key_risks: string[];
   suggested_comparison_locations: ApiRecommendedRegion[];
+  comparison_candidates?: ApiRecommendedRegion[];
   fallback_locations: ApiRecommendedRegion[];
   human_explanation: ApiExplanationResult;
   confidence_note: string;
@@ -1103,9 +1127,9 @@ export async function getRegionBoundary(
       features: result.geojson.features.map((feature) => ({
         ...feature,
         properties: {
-          id: result.location.location_id,
-          label: result.location.region,
           ...feature.properties,
+          id: feature.properties?.id ?? result.location.location_id,
+          label: feature.properties?.label ?? result.location.region,
           boundarySource: result.boundary_source,
           boundaryName: result.boundary_name,
           boundaryMatchReason: result.boundary_match_reason,
@@ -1406,6 +1430,7 @@ export async function queryClimateAdvisor({
       relocationIntent: result.extracted_inputs.relocation_intent,
       riskTolerance: result.extracted_inputs.risk_tolerance,
     },
+    extractedConstraints: result.extracted_constraints ?? {},
     primaryLocationScore: apiScenarioToScore(
       apiLocationToCity(result.primary_location_score.location),
       result.primary_location_score,
@@ -1448,11 +1473,24 @@ export async function queryClimateAdvisor({
       },
       tags: chunk.tags,
       relevanceScore: chunk.relevance_score,
+      metadata: chunk.metadata ?? {},
     })),
     ragGroundingSummary: result.rag_grounding_summary,
+    rawFeatureSummary: result.raw_feature_summary ?? {},
+    componentIndices: result.component_indices ?? {},
+    finalScores: result.final_scores ?? {},
+    evidenceQuality: result.evidence_quality ?? {},
+    retrievedEvidenceSummary: result.retrieved_evidence_summary ?? null,
+    numericEvidence: result.numeric_evidence ?? {},
+    modelOutputs: result.model_outputs ?? {},
+    retrievedContext: result.retrieved_context ?? {},
+    aiReasoning: result.ai_reasoning ?? {},
     recommendationSummary: result.recommendation_summary,
     keyRisks: result.key_risks,
     suggestedComparisonLocations:
+      result.suggested_comparison_locations.map(apiRegionToClient),
+    comparisonCandidates:
+      result.comparison_candidates?.map(apiRegionToClient) ??
       result.suggested_comparison_locations.map(apiRegionToClient),
     fallbackLocations: result.fallback_locations.map(apiRegionToClient),
     humanExplanation: {
@@ -1629,4 +1667,437 @@ function getComfortLabel(value: number) {
   }
 
   return "Low";
+}
+
+// --- Bengaluru High-Resolution H3 Pilot Types & Client ---
+
+export type UrbanH3LayerKey =
+  | "composite_heat_vulnerability"
+  | "heat_sensitivity_proxy"
+  | "green_cooling_capacity"
+  | "heat_hazard"
+  | "network_accessibility"
+  | "population_exposure"
+  | "live_rain_nowcast"
+  | "live_temperature_nowcast";
+
+export interface UrbanFeatureValue {
+  value?: number | string | null;
+  unit?: string | null;
+  provider: string;
+  publisher?: string | null;
+  dataset?: string | null;
+  reference_year?: number | null;
+  native_spatial_resolution?: string | null;
+  retrieval_mode: string;
+  sampling_method: string;
+  aggregation_method?: string | null;
+  confidence: string;
+  fallback: boolean;
+  unavailable?: boolean;
+  features_used?: string[];
+  method?: string | null;
+}
+
+export interface UrbanClimateFeatureValue {
+  value?: number | null;
+  unit?: string | null;
+  provider: string;
+  dataset?: string | null;
+  variable: string;
+  scenario?: string | null;
+  model?: string | null;
+  requested_year: number;
+  resolved_climate_period?: string | null;
+  climatological_period?: string | null;
+  month?: number | null;
+  native_spatial_resolution?: string | null;
+  h3_resolution: number;
+  retrieval_mode: string;
+  sampling_method: string;
+  confidence: string;
+  fallback: boolean;
+  unavailable?: boolean;
+  features_used?: string[];
+  method?: string | null;
+}
+
+export interface UrbanNetworkFeature {
+  h3_cell_id: string;
+  road_length_m?: number | null;
+  road_density?: number | null;
+  node_count?: number | null;
+  edge_count?: number | null;
+  intersection_count?: number | null;
+  intersection_density?: number | null;
+  average_node_degree?: number | null;
+  dead_end_count?: number | null;
+  network_connectivity_score?: number | null;
+  nearest_hospital_distance_m?: number | null;
+  nearest_park_distance_m?: number | null;
+  distance_method?: string | null;
+}
+
+export interface UrbanEnvironmentCellFeatures {
+  h3_cell_id: string;
+  centroid_latitude: number;
+  centroid_longitude: number;
+  green_cover_fraction?: UrbanFeatureValue | null;
+  built_up_fraction?: UrbanFeatureValue | null;
+  water_fraction?: UrbanFeatureValue | null;
+  bare_land_fraction?: UrbanFeatureValue | null;
+  dominant_land_cover?: UrbanFeatureValue | null;
+  land_cover_entropy?: UrbanFeatureValue | null;
+  population_density_per_km2?: UrbanFeatureValue | null;
+  estimated_population?: UrbanFeatureValue | null;
+  imperviousness_proxy?: UrbanFeatureValue | null;
+  green_buffer_score?: UrbanFeatureValue | null;
+  urban_heat_retention_proxy?: UrbanFeatureValue | null;
+}
+
+export interface UrbanClimateCellFeatures {
+  h3_cell_id: string;
+  centroid_latitude: number;
+  centroid_longitude: number;
+  future_tmax_c?: UrbanClimateFeatureValue | null;
+  future_tmin_c?: UrbanClimateFeatureValue | null;
+  future_precipitation_mm?: UrbanClimateFeatureValue | null;
+  daytime_heat_exposure?: UrbanClimateFeatureValue | null;
+  nighttime_heat_exposure?: UrbanClimateFeatureValue | null;
+  thermal_range?: UrbanClimateFeatureValue | null;
+  precipitation_exposure?: UrbanClimateFeatureValue | null;
+  precipitation_change_pct?: UrbanClimateFeatureValue | null;
+}
+
+export interface UrbanIntelligenceCellCompleteness {
+  network_available: boolean;
+  land_cover_available: boolean;
+  elevation_available: boolean;
+  population_available: boolean;
+  climate_available: boolean;
+  available_layer_count: number;
+  total_layer_count: number;
+  completeness_ratio: number;
+  missing_layers: string[];
+}
+
+export interface UrbanIntelligenceCellPackage {
+  h3_cell_id: string;
+  parent_city: string;
+  boundary_id?: number | null;
+  resolution: number;
+  centroid_latitude: number;
+  centroid_longitude: number;
+  polygon: number[][];
+  network?: UrbanNetworkFeature | null;
+  environment?: UrbanEnvironmentCellFeatures | null;
+  population?: {
+    population_density_per_km2?: UrbanFeatureValue | null;
+    estimated_population?: UrbanFeatureValue | null;
+  } | null;
+  climate?: UrbanClimateCellFeatures | null;
+  completeness: UrbanIntelligenceCellCompleteness;
+}
+
+export interface UrbanIntelligenceResponse {
+  location: string;
+  supported: boolean;
+  parent_city?: string | null;
+  boundary_name?: string | null;
+  boundary_source?: string | null;
+  year?: number | null;
+  scenario?: string | null;
+  model?: string | null;
+  season?: string | null;
+  h3_resolution?: number | null;
+  climate_native_resolution?: string | null;
+  resolved_climate_period?: string | null;
+  cell_count: number;
+  join_summary?: {
+    requested_cell_count: number;
+    joined_cell_count: number;
+    join_key: string;
+    join_method: string;
+    layer_coverage_counts: Record<string, number>;
+    layer_coverage_ratios: Record<string, number>;
+    overall_completeness_ratio: number;
+  } | null;
+  cells: UrbanIntelligenceCellPackage[];
+  warnings: string[];
+  data_quality: string;
+  generation_time_ms?: number | null;
+  message?: string | null;
+}
+
+export interface UrbanVulnerabilityComponentIndex {
+  index_key: string;
+  title: string;
+  ipcc_dimension: string;
+  score?: number | null;
+  normalized_value?: number | null;
+  label: string;
+  directionality: string;
+  is_proxy: boolean;
+  unavailable?: boolean;
+  confidence: string;
+  formula: string;
+  normalization_method: string;
+  inputs_used: Record<string, number | string | null>;
+  missing_inputs: string[];
+  reference_period_or_year?: string | null;
+  native_spatial_resolution?: string | null;
+  caveats: string[];
+}
+
+export interface UrbanCompositeSensitivityRegime {
+  regime_key: string;
+  description: string;
+  weights: Record<string, number>;
+  score?: number | null;
+  label: string;
+}
+
+export interface UrbanCompositeVulnerabilityIndex {
+  index_key: string;
+  title: string;
+  score?: number | null;
+  label: string;
+  directionality: string;
+  unavailable?: boolean;
+  confidence: string;
+  conceptual_framing: string;
+  formula: string;
+  base_weights: Record<string, number>;
+  active_weights: Record<string, number>;
+  omitted_dimensions: string[];
+  component_scores_used: Record<string, number | null>;
+  sensitivity_regimes: UrbanCompositeSensitivityRegime[];
+  sensitivity_min_score?: number | null;
+  sensitivity_max_score?: number | null;
+  sensitivity_score_spread?: number | null;
+  caveats: string[];
+}
+
+export interface UrbanBiometeorologyMetrics {
+  air_temperature_c?: number | null;
+  nighttime_temperature_c?: number | null;
+  assumed_relative_humidity_pct: number;
+  assumed_wind_speed_10m_ms: number;
+  wet_bulb_temperature_c?: number | null;
+  unshaded_mean_radiant_temperature_c?: number | null;
+  shaded_mean_radiant_temperature_c?: number | null;
+  effective_mean_radiant_temperature_c?: number | null;
+  utci_unshaded_c?: number | null;
+  utci_tree_shaded_c?: number | null;
+  utci_cell_effective_c?: number | null;
+  utci_stress_category: string;
+  canopy_cooling_delta_utci_c?: number | null;
+  nocturnal_uhi_increment_c?: number | null;
+  unavailable?: boolean;
+  is_parameterized_approximation?: boolean;
+  methodology_note: string;
+}
+
+export interface UrbanLivingRoomArchetypeEstimate {
+  archetype_key: string;
+  archetype_label: string;
+  roof_albedo: number;
+  peak_indoor_operative_temp_c?: number | null;
+  nighttime_indoor_temp_c?: number | null;
+  sleep_disruption_hours_above_26c?: number | null;
+  indoor_heat_stress_label: string;
+  cool_roof_temp_reduction_c?: number | null;
+}
+
+export interface UrbanLivingRoomSimulation {
+  default_archetype_key: string;
+  archetypes: Record<string, UrbanLivingRoomArchetypeEstimate>;
+  cool_roof_savings_c?: number | null;
+  canopy_plus_cool_roof_savings_c?: number | null;
+  who_sleep_threshold_c: number;
+  unavailable?: boolean;
+  is_first_order_rc_model?: boolean;
+  methodology_note: string;
+}
+
+export interface UrbanCellVulnerabilityPackage {
+  h3_cell_id: string;
+  parent_city: string;
+  resolution: number;
+  centroid_latitude: number;
+  centroid_longitude: number;
+  polygon: number[][];
+  heat_hazard_index: UrbanVulnerabilityComponentIndex;
+  heat_sensitivity_proxy_index: UrbanVulnerabilityComponentIndex;
+  green_cooling_capacity_index: UrbanVulnerabilityComponentIndex;
+  network_accessibility_index: UrbanVulnerabilityComponentIndex;
+  population_exposure_index: UrbanVulnerabilityComponentIndex;
+  flood_hazard_index: UrbanVulnerabilityComponentIndex;
+  composite_heat_vulnerability: UrbanCompositeVulnerabilityIndex;
+  biometeorology?: UrbanBiometeorologyMetrics | null;
+  living_room_simulation?: UrbanLivingRoomSimulation | null;
+  completeness: UrbanIntelligenceCellCompleteness;
+}
+
+export interface UrbanVulnerabilityResponse {
+  location: string;
+  supported: boolean;
+  parent_city?: string | null;
+  boundary_name?: string | null;
+  boundary_source?: string | null;
+  year?: number | null;
+  scenario?: string | null;
+  model?: string | null;
+  season?: string | null;
+  h3_resolution?: number | null;
+  climate_native_resolution?: string | null;
+  resolved_climate_period?: string | null;
+  cell_count: number;
+  coverage_summary?: {
+    total_cells: number;
+    component_coverage_counts: Record<string, number>;
+    component_coverage_ratios: Record<string, number>;
+    mean_composite_score?: number | null;
+    min_composite_score?: number | null;
+    max_composite_score?: number | null;
+    mean_sensitivity_spread?: number | null;
+    rank_stability_spearman_min?: number | null;
+    rank_stability_summary?: string | null;
+  } | null;
+  cells: UrbanCellVulnerabilityPackage[];
+  warnings: string[];
+  data_quality: string;
+  generation_time_ms?: number | null;
+  message?: string | null;
+}
+
+const BENGALURU_PILOT_TOKENS = [
+  "bangalore",
+  "bengaluru",
+  "whitefield",
+  "koramangala",
+  "indiranagar",
+  "jayanagar",
+  "hebbal",
+  "electronic city",
+];
+
+export function isBengaluruPilotLocation(queryOrName?: string | null): boolean {
+  if (!queryOrName) {
+    return false;
+  }
+  const normalized = queryOrName.trim().toLowerCase();
+  return BENGALURU_PILOT_TOKENS.some((token) => normalized.includes(token));
+}
+
+export async function getUrbanIntelligence(params: {
+  location: string;
+  year: number;
+  scenario?: string;
+  warming?: number;
+  season?: string;
+  h3Resolution?: number;
+  limit?: number;
+}): Promise<UrbanIntelligenceResponse> {
+  const scenario =
+    params.scenario ?? ((params.warming ?? 2.1) >= 2.8 ? "ssp585" : "ssp245");
+  const query = new URLSearchParams({
+    location: params.location,
+    year: String(params.year),
+    scenario,
+    season: (params.season ?? "Summer").toLowerCase(),
+    h3_resolution: String(params.h3Resolution ?? 6),
+    limit: String(params.limit ?? 160),
+  });
+  return requestJson<UrbanIntelligenceResponse>(
+    `/api/urban-intelligence?${query.toString()}`,
+  );
+}
+
+export async function getUrbanVulnerability(params: {
+  location: string;
+  year: number;
+  scenario?: string;
+  warming?: number;
+  season?: string;
+  h3Resolution?: number;
+  limit?: number;
+}): Promise<UrbanVulnerabilityResponse> {
+  const scenario =
+    params.scenario ?? ((params.warming ?? 2.1) >= 2.8 ? "ssp585" : "ssp245");
+  const query = new URLSearchParams({
+    location: params.location,
+    year: String(params.year),
+    scenario,
+    season: (params.season ?? "Summer").toLowerCase(),
+    h3_resolution: String(params.h3Resolution ?? 6),
+    limit: String(params.limit ?? 160),
+  });
+  return requestJson<UrbanVulnerabilityResponse>(
+    `/api/urban-vulnerability?${query.toString()}`,
+  );
+}
+
+export interface UrbanWeatherCellNowcast {
+  h3_cell_id: string;
+  centroid_latitude: number;
+  centroid_longitude: number;
+  observed_at_iso?: string | null;
+  temperature_2m_c?: number | null;
+  apparent_temperature_c?: number | null;
+  relative_humidity_pct?: number | null;
+  precipitation_mm?: number | null;
+  rain_mm?: number | null;
+  showers_mm?: number | null;
+  wind_speed_10m_kmh?: number | null;
+  weather_code?: number | null;
+  weather_label?: string | null;
+  is_raining: boolean;
+  rain_intensity_score?: number | null;
+  live_heat_score?: number | null;
+  unavailable?: boolean;
+}
+
+export interface UrbanWeatherResponse {
+  location: string;
+  supported: boolean;
+  parent_city?: string | null;
+  h3_resolution?: number | null;
+  provider: string;
+  dataset: string;
+  native_spatial_resolution: string;
+  temporal_semantics: string;
+  cell_count: number;
+  summary?: {
+    total_cells: number;
+    available_cells: number;
+    raining_cell_count: number;
+    raining_fraction: number;
+    max_precipitation_mm?: number | null;
+    wettest_cell_id?: string | null;
+    min_temperature_c?: number | null;
+    max_temperature_c?: number | null;
+    mean_temperature_c?: number | null;
+    spatial_rain_divergence_note?: string | null;
+  } | null;
+  cells: UrbanWeatherCellNowcast[];
+  warnings: string[];
+  data_quality: string;
+  generation_time_ms?: number | null;
+  message?: string | null;
+}
+
+export async function getUrbanWeather(params: {
+  location: string;
+  h3Resolution?: number;
+  limit?: number;
+}): Promise<UrbanWeatherResponse> {
+  const query = new URLSearchParams({
+    location: params.location,
+    h3_resolution: String(params.h3Resolution ?? 6),
+    limit: String(params.limit ?? 160),
+  });
+  return requestJson<UrbanWeatherResponse>(
+    `/api/urban-weather?${query.toString()}`,
+  );
 }

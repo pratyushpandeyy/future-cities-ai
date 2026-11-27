@@ -10,11 +10,16 @@ from app.models.schemas import (
 )
 from app.services.advisor_parser import parse_advisor_query
 from app.services.ai_explanation import explain_climate_impact
+from app.services.boundaries import get_region_boundary
 from app.services.rag_retrieval import retrieve_climate_knowledge
 from app.services.recommendation_engine import evaluate_candidate_location
 from app.services.recommendation_engine import generate_recommendations
 from app.services.simulation import resolve_location
 from app.services.simulation import score_scenario
+from app.services.urban_grid import is_bengaluru_pilot_location, normalize_location
+from app.services.urban_intelligence import get_urban_intelligence
+from app.services.urban_network import haversine_m
+from app.services.urban_vulnerability import get_urban_vulnerability
 
 
 def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
@@ -33,13 +38,24 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
         overlayTypes=overlay_types_for(extracted),
     )
     score = score_scenario(scenario)
+    boundary = get_region_boundary(
+        score.location.location_name,
+        location_result=score.location,
+    )
+    evidence_package = dict(score.ai_evidence_package or {})
+    urban_h3_evidence = build_bengaluru_h3_advisor_evidence(
+        extracted=extracted,
+        location=score.location,
+    )
+    if urban_h3_evidence is not None:
+        evidence_package["urban_h3_evidence"] = urban_h3_evidence
     rag_response = retrieve_climate_knowledge(
         RAGQueryRequest(
-            query_text=payload.query_text,
+            query=payload.query_text,
             location=score.location.location_name,
             climate_region_type=score.climate_region_type,
             season=extracted.season,
-            risks=[
+            hazard_types=[
                 score.heat_risk,
                 score.flood_risk,
                 score.outdoor_comfort,
@@ -69,8 +85,10 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
             flood_risk=score.flood_risk,
             outdoor_comfort=score.outdoor_comfort,
             dominant_risk_driver=score.dominant_risk_driver,
+            user_query=payload.query_text,
             retrieved_knowledge=rag_response.chunks,
             rag_grounding_summary=rag_response.grounding_summary,
+            evidence_package=evidence_package,
         ),
     )
     comparison_locations = extracted.comparison_locations
@@ -94,21 +112,51 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
     return AdvisorResponse(
         interpreted_query=build_interpreted_query(payload.query_text, extracted),
         extracted_inputs=extracted,
+        extracted_constraints=extracted_constraints_for(extracted),
         primary_location_score=score,
-        evidence_bundle=evidence_bundle_for(score),
+        evidence_bundle=evidence_bundle_for(score, boundary_source=boundary.boundary_source),
         system_audit=system_audit_for(
             score=score,
             rag_response=rag_response,
             recommendation_model=recommendations.recommendation_model,
+            boundary_source=boundary.boundary_source,
         ),
         retrieved_knowledge=rag_response.chunks,
         rag_grounding_summary=rag_response.grounding_summary,
+        raw_feature_summary=raw_feature_summary_for(evidence_package),
+        component_indices=score.component_indices,
+        final_scores=final_scores_for(evidence_package, score),
+        evidence_quality=evidence_quality_for(
+            evidence_package=evidence_package,
+            boundary_source=boundary.boundary_source,
+            boundary_name=boundary.boundary_name,
+            rag_response=rag_response,
+        ),
+        retrieved_evidence_summary=rag_response.grounding_summary,
+        numeric_evidence=numeric_evidence_for(
+            evidence_package,
+            score,
+            urban_h3_evidence=urban_h3_evidence,
+        ),
+        urban_h3_evidence=urban_h3_evidence,
+        model_outputs=model_outputs_for(score),
+        retrieved_context=retrieved_context_for(rag_response),
+        ai_reasoning=ai_reasoning_for(
+            explanation=explanation,
+            evidence_package=evidence_package,
+            rag_response=rag_response,
+        ),
         recommendation_summary=recommendations.explanation_summary,
-        key_risks=key_risks_for(score, extracted),
+        key_risks=key_risks_for(score, extracted, urban_h3_evidence=urban_h3_evidence),
         suggested_comparison_locations=suggested_comparisons,
+        comparison_candidates=suggested_comparisons,
         fallback_locations=recommendations.fallback_alternatives,
         human_explanation=explanation,
-        confidence_note=confidence_note_for(extracted, payload),
+        confidence_note=confidence_note_for(
+            extracted,
+            payload,
+            urban_h3_evidence=urban_h3_evidence,
+        ),
     )
 
 
@@ -117,6 +165,7 @@ def system_audit_for(
     score,
     rag_response,
     recommendation_model: str,
+    boundary_source: str | None = None,
 ) -> AdvisorSystemAudit:
     fallback_notes = []
 
@@ -126,6 +175,8 @@ def system_audit_for(
         fallback_notes.append("ML model artifact was unavailable; formula fallback used.")
     if not rag_response.chunks:
         fallback_notes.append("No RAG chunks retrieved.")
+    if boundary_source in {None, "simulated", "simulated_fallback"}:
+        fallback_notes.append("Boundary lookup used simulated fallback geometry.")
 
     return AdvisorSystemAudit(
         geocoder_provider=score.location.geocoder_provider,
@@ -139,8 +190,10 @@ def system_audit_for(
     )
 
 
-def evidence_bundle_for(score) -> AdvisorEvidenceBundle:
+def evidence_bundle_for(score, boundary_source: str | None = None) -> AdvisorEvidenceBundle:
     evidence = score.data_evidence
+    habitability_component = score.component_indices.get("future_habitability")
+    thermal_component = score.component_indices.get("thermal_stress")
 
     return AdvisorEvidenceBundle(
         model_version=score.model_version,
@@ -154,15 +207,165 @@ def evidence_bundle_for(score) -> AdvisorEvidenceBundle:
         sampled_value=evidence.sampled_value,
         sampled_unit=evidence.sampled_unit,
         grid_cell_id=evidence.grid_cell_id,
-        boundary_source=None,
+        boundary_source=boundary_source,
         explanation_grounding=(
             f"Advisor explanation is grounded in backend scenario score "
             f"{score.livability_score}/100, {score.heat_risk.lower()} heat risk, "
             f"{score.flood_risk.lower()} flood risk, model "
             f"{score.model_version or 'formula fallback'}, and "
-            f"{evidence.source_label}."
+            f"{evidence.source_label}. Component evidence includes "
+            f"future habitability "
+            f"{habitability_component.score if habitability_component else 'n/a'}/100 "
+            f"and thermal stress "
+            f"{thermal_component.score if thermal_component else 'n/a'}/100."
         ),
     )
+
+
+def extracted_constraints_for(extracted) -> dict[str, object]:
+    return {
+        "primary_location": extracted.primary_location,
+        "comparison_locations": extracted.comparison_locations,
+        "target_year": extracted.target_year,
+        "warming_level": extracted.warming_level,
+        "season": extracted.season,
+        "health_constraints": extracted.health_constraints,
+        "lifestyle_constraints": extracted.lifestyle_constraints,
+        "relocation_intent": extracted.relocation_intent,
+        "risk_tolerance": extracted.risk_tolerance,
+    }
+
+
+def raw_feature_summary_for(evidence_package: dict[str, object]) -> dict[str, object]:
+    climate_features = dict(evidence_package.get("raw_climate_features", {}))
+    environmental_features = dict(evidence_package.get("environmental_features", {}))
+    socioeconomic_features = dict(evidence_package.get("socioeconomic_features", {}))
+
+    return {
+        "climate_feature_count": len(climate_features),
+        "environmental_feature_count": len(environmental_features),
+        "socioeconomic_feature_count": len(socioeconomic_features),
+        "climate_features": climate_features,
+        "environmental_features": environmental_features,
+        "socioeconomic_features": socioeconomic_features,
+    }
+
+
+def final_scores_for(evidence_package: dict[str, object], score) -> dict[str, object]:
+    packaged_scores = evidence_package.get("final_scores")
+    if isinstance(packaged_scores, dict) and packaged_scores:
+        return packaged_scores
+
+    return {
+        "livability_score": score.livability_score,
+        "heat_risk": score.heat_risk,
+        "flood_risk": score.flood_risk,
+        "outdoor_comfort": score.outdoor_comfort,
+        "dominant_risk_driver": score.dominant_risk_driver,
+    }
+
+
+def evidence_quality_for(
+    *,
+    evidence_package: dict[str, object],
+    boundary_source: str | None,
+    boundary_name: str | None,
+    rag_response,
+) -> dict[str, object]:
+    package_confidence = evidence_package.get("confidence")
+    fallback_flags = evidence_package.get("fallback_flags")
+
+    return {
+        "numeric_evidence_confidence": package_confidence,
+        "fallback_flags": fallback_flags,
+        "boundary_source": boundary_source,
+        "boundary_name": boundary_name,
+        "rag_retrieval_mode": rag_response.retrieval_mode,
+        "rag_chunk_count": len(rag_response.chunks),
+        "rag_metadata": rag_response.metadata,
+    }
+
+
+def numeric_evidence_for(
+    evidence_package: dict[str, object],
+    score,
+    *,
+    urban_h3_evidence: dict[str, object] | None = None,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "location_metadata": evidence_package.get("location_metadata", {}),
+        "scenario_inputs": evidence_package.get("scenario_inputs", {}),
+        "raw_feature_summary": raw_feature_summary_for(evidence_package),
+        "component_indices": {
+            name: component.model_dump()
+            for name, component in score.component_indices.items()
+        },
+        "final_scores": final_scores_for(evidence_package, score),
+        "data_sources_used": evidence_package.get("data_sources_used", []),
+    }
+    if urban_h3_evidence is not None:
+        payload["urban_h3_evidence"] = urban_h3_evidence
+    return payload
+
+
+def model_outputs_for(score) -> dict[str, object]:
+    return {
+        "scoring_source": score.scoring_source,
+        "model_version": score.model_version,
+        "model_confidence": score.model_confidence,
+        "feature_schema_version": score.feature_schema_version,
+        "model_inputs_used": score.model_inputs_used,
+        "score_breakdown": score.score_breakdown.model_dump(),
+        "dominant_risk_driver": score.dominant_risk_driver,
+    }
+
+
+def retrieved_context_for(rag_response) -> dict[str, object]:
+    return {
+        "retrieval_mode": rag_response.retrieval_mode,
+        "grounding_summary": rag_response.grounding_summary,
+        "metadata": rag_response.metadata,
+        "chunks": [
+            {
+                "chunk_id": chunk.chunk_id,
+                "title": chunk.title,
+                "hazard": chunk.hazard,
+                "geography": chunk.geography,
+                "climate_variable": chunk.climate_variable,
+                "time_horizon": chunk.time_horizon,
+                "publisher": chunk.publisher or chunk.source.publisher,
+                "source_url": chunk.source_url or chunk.source.url,
+                "publication_year": chunk.publication_year or chunk.source.year,
+                "credibility_tier": chunk.credibility_tier,
+                "tags": chunk.tags,
+                "metadata": chunk.metadata,
+                "relevance_score": chunk.relevance_score,
+            }
+            for chunk in rag_response.chunks
+        ],
+    }
+
+
+def ai_reasoning_for(
+    *,
+    explanation,
+    evidence_package: dict[str, object],
+    rag_response,
+) -> dict[str, object]:
+    return {
+        "guardrail": evidence_package.get(
+            "guardrail",
+            "Use backend-computed values only; do not invent climate numbers.",
+        ),
+        "explanation_source": explanation.explanation_source,
+        "uses_numeric_evidence": bool(evidence_package),
+        "uses_retrieved_context": bool(rag_response.chunks),
+        "reasoning_summary": (
+            "The advisor combines parsed user constraints, backend scenario scores, "
+            "component indices, model outputs, and retrieved climate context before "
+            "generating the final explanation."
+        ),
+    }
 
 
 def recommendation_request_for(
@@ -214,12 +417,45 @@ def overlay_types_for(extracted) -> list[str]:
     return overlays
 
 
-def key_risks_for(score, extracted) -> list[str]:
+def key_risks_for(
+    score,
+    extracted,
+    *,
+    urban_h3_evidence: dict[str, object] | None = None,
+) -> list[str]:
     risks = [
         f"{score.heat_risk} heat risk by {extracted.target_year}",
         f"{score.flood_risk} flood exposure under {extracted.season.lower()} conditions",
         f"{score.outdoor_comfort} outdoor comfort at +{extracted.warming_level:.1f}C",
     ]
+
+    if urban_h3_evidence and isinstance(urban_h3_evidence.get("focal_cell"), dict):
+        focal = urban_h3_evidence["focal_cell"]
+        comp = focal.get("composite_heat_vulnerability") or {}
+        if isinstance(comp, dict) and isinstance(comp.get("score"), (int, float)):
+            risks.append(
+                f"Focal Bengaluru H3 cell {focal.get('h3_cell_id')} composite thermal vulnerability: "
+                f"{comp['score']:.1f}/100 ({comp.get('label')})",
+            )
+        biomet = focal.get("biometeorology") or {}
+        if isinstance(biomet, dict) and not biomet.get("unavailable"):
+            utci_eff = biomet.get("utci_cell_effective_c")
+            wb = biomet.get("wet_bulb_temperature_c")
+            if isinstance(utci_eff, (int, float)) and isinstance(wb, (int, float)):
+                risks.append(
+                    f"Outdoor biometeorology: Effective UTCI {utci_eff:.1f}°C "
+                    f"({biomet.get('utci_stress_category')}), Wet-Bulb {wb:.1f}°C",
+                )
+        living = focal.get("living_room_simulation") or {}
+        if isinstance(living, dict) and not living.get("unavailable"):
+            archetypes = living.get("archetypes") or {}
+            rcc = archetypes.get("top_floor_uninsulated_rcc") if isinstance(archetypes, dict) else None
+            if isinstance(rcc, dict) and isinstance(rcc.get("peak_indoor_operative_temp_c"), (int, float)):
+                risks.append(
+                    f"Top-floor RCC living-room peak without AC: {rcc['peak_indoor_operative_temp_c']:.1f}°C "
+                    f"({rcc.get('sleep_disruption_hours_above_26c', 0):.1f} hrs/night >26°C; "
+                    f"BCARP cool-roof saves -{living.get('cool_roof_savings_c', 2.5):.1f}°C)",
+                )
 
     if "respiratory sensitivity" in extracted.health_constraints:
         risks.append(f"{score.air_quality_proxy} air-quality proxy matters for asthma risk")
@@ -237,7 +473,12 @@ def build_interpreted_query(query_text: str, extracted) -> str:
     )
 
 
-def confidence_note_for(extracted, payload: AdvisorQueryRequest) -> str:
+def confidence_note_for(
+    extracted,
+    payload: AdvisorQueryRequest,
+    *,
+    urban_h3_evidence: dict[str, object] | None = None,
+) -> str:
     missing = []
 
     if not extracted.primary_location:
@@ -251,8 +492,264 @@ def confidence_note_for(extracted, payload: AdvisorQueryRequest) -> str:
             f"{', '.join(missing)} from defaults."
         )
 
+    h3_suffix = ""
+    if urban_h3_evidence is not None:
+        caveats = urban_h3_evidence.get("uncertainty_and_caveats")
+        first_caveat = caveats[0] if isinstance(caveats, list) and caveats else ""
+        h3_suffix = (
+            f" Bengaluru H3 pilot evidence ({urban_h3_evidence.get('cell_count_evaluated', 0)} "
+            f"cells at r{urban_h3_evidence.get('h3_resolution', 6)}) is attached."
+            f"{' ' + str(first_caveat) if first_caveat else ''}"
+        )
+
     return (
         "Confidence is medium: v1 uses deterministic parsing, real geocoding where "
         "available, trained ML scoring when the model artifact is present, and "
         "template/LLM explanations grounded in backend-computed values."
+        f"{h3_suffix}"
     )
+
+
+def build_bengaluru_h3_advisor_evidence(
+    *,
+    extracted,
+    location,
+    h3_resolution: int = 6,
+    limit: int = 160,
+) -> dict[str, object] | None:
+    primary_norm = normalize_location(extracted.primary_location)
+    loc_norm = normalize_location(location.location_name)
+    if not (
+        is_bengaluru_pilot_location(primary_norm)
+        or is_bengaluru_pilot_location(loc_norm)
+    ):
+        return None
+
+    scenario_code = "ssp585" if float(extracted.warming_level) >= 2.8 else "ssp245"
+    intel = get_urban_intelligence(
+        location=extracted.primary_location,
+        year=int(extracted.target_year),
+        scenario=scenario_code,
+        warming_level=float(extracted.warming_level),
+        season=str(extracted.season).lower(),
+        resolution=h3_resolution,
+        limit=limit,
+    )
+    vuln = get_urban_vulnerability(
+        location=extracted.primary_location,
+        year=int(extracted.target_year),
+        scenario=scenario_code,
+        warming_level=float(extracted.warming_level),
+        season=str(extracted.season).lower(),
+        resolution=h3_resolution,
+        limit=limit,
+    )
+
+    if not vuln.supported or not vuln.cells:
+        return None
+
+    intel_by_id = {cell.h3_cell_id: cell for cell in intel.cells}
+    target_lat = float(location.latitude)
+    target_lon = float(location.longitude)
+
+    focal_vuln = min(
+        vuln.cells,
+        key=lambda c: haversine_m(
+            target_lat,
+            target_lon,
+            c.centroid_latitude,
+            c.centroid_longitude,
+        ),
+    )
+    focal_intel = intel_by_id.get(focal_vuln.h3_cell_id)
+    focal_dist_km = round(
+        haversine_m(
+            target_lat,
+            target_lon,
+            focal_vuln.centroid_latitude,
+            focal_vuln.centroid_longitude,
+        )
+        / 1000.0,
+        2,
+    )
+
+    scored_cells = [
+        c
+        for c in vuln.cells
+        if not c.composite_heat_vulnerability.unavailable
+        and c.composite_heat_vulnerability.score is not None
+    ]
+    sorted_by_vuln = sorted(
+        scored_cells,
+        key=lambda c: float(c.composite_heat_vulnerability.score or 0.0),
+    )
+    lowest_cells = [
+        summarize_ranked_h3_cell(c, intel_by_id.get(c.h3_cell_id))
+        for c in sorted_by_vuln[:3]
+    ]
+    highest_cells = [
+        summarize_ranked_h3_cell(c, intel_by_id.get(c.h3_cell_id))
+        for c in reversed(sorted_by_vuln[-3:])
+    ]
+
+    comparison_focal_cells = []
+    for comp_loc in extracted.comparison_locations:
+        comp_norm = normalize_location(comp_loc)
+        if not is_bengaluru_pilot_location(comp_norm):
+            continue
+        resolved_comp = resolve_location(comp_loc)
+        comp_vuln = min(
+            vuln.cells,
+            key=lambda c: haversine_m(
+                float(resolved_comp.latitude),
+                float(resolved_comp.longitude),
+                c.centroid_latitude,
+                c.centroid_longitude,
+            ),
+        )
+        comp_intel = intel_by_id.get(comp_vuln.h3_cell_id)
+        comparison_focal_cells.append(
+            {
+                "locality": comp_loc,
+                "h3_cell_id": comp_vuln.h3_cell_id,
+                "centroid_latitude": comp_vuln.centroid_latitude,
+                "centroid_longitude": comp_vuln.centroid_longitude,
+                "composite_heat_vulnerability": comp_vuln.composite_heat_vulnerability.model_dump(),
+                "biometeorology": (
+                    comp_vuln.biometeorology.model_dump()
+                    if comp_vuln.biometeorology
+                    else None
+                ),
+                "living_room_simulation": (
+                    comp_vuln.living_room_simulation.model_dump()
+                    if comp_vuln.living_room_simulation
+                    else None
+                ),
+                "raw_measurements": extract_focal_raw_measurements(comp_intel),
+            },
+        )
+
+    return {
+        "pilot_city": "Bengaluru",
+        "queried_locality": extracted.primary_location,
+        "resolved_coordinates": {
+            "latitude": target_lat,
+            "longitude": target_lon,
+        },
+        "h3_resolution": vuln.h3_resolution or h3_resolution,
+        "climate_native_resolution": vuln.climate_native_resolution,
+        "resolved_climate_period": vuln.resolved_climate_period,
+        "scenario": scenario_code,
+        "cell_count_evaluated": vuln.cell_count,
+        "data_quality": vuln.data_quality,
+        "focal_cell": {
+            "h3_cell_id": focal_vuln.h3_cell_id,
+            "centroid_latitude": focal_vuln.centroid_latitude,
+            "centroid_longitude": focal_vuln.centroid_longitude,
+            "distance_to_query_km": focal_dist_km,
+            "completeness": focal_vuln.completeness.model_dump(),
+            "composite_heat_vulnerability": focal_vuln.composite_heat_vulnerability.model_dump(),
+            "biometeorology": (
+                focal_vuln.biometeorology.model_dump()
+                if focal_vuln.biometeorology
+                else None
+            ),
+            "living_room_simulation": (
+                focal_vuln.living_room_simulation.model_dump()
+                if focal_vuln.living_room_simulation
+                else None
+            ),
+            "component_indices": {
+                "heat_hazard_index": focal_vuln.heat_hazard_index.model_dump(),
+                "heat_sensitivity_proxy_index": focal_vuln.heat_sensitivity_proxy_index.model_dump(),
+                "green_cooling_capacity_index": focal_vuln.green_cooling_capacity_index.model_dump(),
+                "network_accessibility_index": focal_vuln.network_accessibility_index.model_dump(),
+                "population_exposure_index": focal_vuln.population_exposure_index.model_dump(),
+                "flood_hazard_index": focal_vuln.flood_hazard_index.model_dump(),
+            },
+            "raw_measurements": extract_focal_raw_measurements(focal_intel),
+        },
+        "comparison_focal_cells": comparison_focal_cells,
+        "city_distribution_summary": (
+            vuln.coverage_summary.model_dump() if vuln.coverage_summary else {}
+        ),
+        "lowest_vulnerability_cells": lowest_cells,
+        "highest_vulnerability_cells": highest_cells,
+        "data_sources_and_provenance": {
+            "climate": "WorldClim v2.1 CMIP6 (2.5 arc-minutes native resolution)",
+            "land_cover": "ESA WorldCover 2021 v200 (10m native resolution, 7-point H3 sample)",
+            "street_network": "OpenStreetMap / OSMnx walking network (persisted GraphML v1, geodesic POI distance)",
+            "population": "WorldPop 2020 baseline (~100m native resolution; marked unavailable if local raster is absent)",
+        },
+        "uncertainty_and_caveats": [
+            "H3 is an analytical join grid and does not increase the 2.5-arc-minute native spatial resolution of WorldClim CMIP6 projections.",
+            "Flood hazard is marked unavailable at H3 scale because macro-scale precipitation alone is not a hydrological flood-inundation map.",
+            "Hospital and park accessibility distances in v1 use straight-line geodesic distance, not walking-network route distance.",
+            *vuln.warnings,
+        ],
+    }
+
+
+def extract_focal_raw_measurements(focal_intel) -> dict[str, object]:
+    if focal_intel is None:
+        return {}
+    env = focal_intel.environment
+    clim = focal_intel.climate
+    net = focal_intel.network
+    pop = focal_intel.population
+    return {
+        "future_tmax_c": clim.future_tmax_c.value if clim and clim.future_tmax_c else None,
+        "future_tmin_c": clim.future_tmin_c.value if clim and clim.future_tmin_c else None,
+        "future_precipitation_mm": (
+            clim.future_precipitation_mm.value
+            if clim and clim.future_precipitation_mm
+            else None
+        ),
+        "green_cover_fraction": (
+            env.green_cover_fraction.value if env and env.green_cover_fraction else None
+        ),
+        "built_up_fraction": (
+            env.built_up_fraction.value if env and env.built_up_fraction else None
+        ),
+        "dominant_land_cover": (
+            env.dominant_land_cover.value if env and env.dominant_land_cover else None
+        ),
+        "road_density": net.road_density if net else None,
+        "network_connectivity_score": net.network_connectivity_score if net else None,
+        "nearest_hospital_distance_m": net.nearest_hospital_distance_m if net else None,
+        "nearest_park_distance_m": net.nearest_park_distance_m if net else None,
+        "distance_method": net.distance_method if net else None,
+        "population_density_per_km2": (
+            pop.population_density_per_km2.value
+            if pop
+            and pop.population_density_per_km2
+            and not pop.population_density_per_km2.unavailable
+            else None
+        ),
+        "estimated_population": (
+            pop.estimated_population.value
+            if pop
+            and pop.estimated_population
+            and not pop.estimated_population.unavailable
+            else None
+        ),
+    }
+
+
+def summarize_ranked_h3_cell(vuln_cell, intel_cell) -> dict[str, object]:
+    env = intel_cell.environment if intel_cell else None
+    return {
+        "h3_cell_id": vuln_cell.h3_cell_id,
+        "centroid_latitude": vuln_cell.centroid_latitude,
+        "centroid_longitude": vuln_cell.centroid_longitude,
+        "composite_heat_vulnerability_score": vuln_cell.composite_heat_vulnerability.score,
+        "composite_label": vuln_cell.composite_heat_vulnerability.label,
+        "heat_sensitivity_score": vuln_cell.heat_sensitivity_proxy_index.score,
+        "green_cooling_capacity_score": vuln_cell.green_cooling_capacity_index.score,
+        "green_cover_fraction": (
+            env.green_cover_fraction.value if env and env.green_cover_fraction else None
+        ),
+        "built_up_fraction": (
+            env.built_up_fraction.value if env and env.built_up_fraction else None
+        ),
+    }
