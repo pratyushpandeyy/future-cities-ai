@@ -22,6 +22,7 @@ __pycache__
 # Large local geospatial and climate downloads
 backend/data/raw/
 backend/data/cache/
+backend/cache/
 
 # Testing and coverage
 coverage
