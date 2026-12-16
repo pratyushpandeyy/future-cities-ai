@@ -631,10 +631,19 @@ class UrbanEnvironmentCellFeatures(BaseModel):
     h3_cell_id: str
     centroid_latitude: float
     centroid_longitude: float
-    green_cover_fraction: UrbanFeatureValue | None = None
+    tree_cover_fraction: UrbanFeatureValue | None = None
     built_up_fraction: UrbanFeatureValue | None = None
-    water_fraction: UrbanFeatureValue | None = None
+    cropland_fraction: UrbanFeatureValue | None = None
+    grassland_fraction: UrbanFeatureValue | None = None
     bare_land_fraction: UrbanFeatureValue | None = None
+    water_fraction: UrbanFeatureValue | None = None
+    other_land_cover_fraction: UrbanFeatureValue | None = None
+    shrubland_fraction: UrbanFeatureValue | None = None
+    green_cover_fraction: UrbanFeatureValue | None = None
+    worldcover_class_fractions: dict[str, float] | None = None
+    land_cover_total_pixel_count: int | None = None
+    land_cover_valid_pixel_count: int | None = None
+    land_cover_valid_pixel_fraction: float | None = None
     dominant_land_cover: UrbanFeatureValue | None = None
     land_cover_entropy: UrbanFeatureValue | None = None
     mean_elevation_m: UrbanFeatureValue | None = None
