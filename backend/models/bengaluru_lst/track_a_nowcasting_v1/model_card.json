@@ -1,0 +1,356 @@
+{
+  "model_name": "Bengaluru Daytime \u0394LST Satellite-Backed Nowcasting Model (Track A)",
+  "model_version": "track_a_nowcasting_v1",
+  "feature_schema_version": "bengaluru_lst_track_a_schema_v1",
+  "created_at_utc": "2026-12-18T15:23:27.692750+00:00",
+  "disclaimers": [
+    "Predicts daytime Landsat land-surface temperature anomaly (\u0394LST, scene-relative at ~10:30 AM local solar time, ~100 m native TIRS resolution resampled to 30 m and aggregated to H3 r8), NOT 2-metre air temperature, UTCI, or human thermal comfort.",
+    "Requires scene-matched satellite optical imagery (Landsat C2 L2 SR_B2..SR_B7) and incoming-scene terrestrial reference medians. Not an all-weather predictor and not a future climate scenario predictor."
+  ],
+  "intended_use": "Spatial nowcasting and gap-filling of daytime Landsat land-surface temperature anomaly (\u0394LST) across Bengaluru H3 r8 cells when a clear incoming Landsat 8/9 optical overpass (SR_B2..SR_B7) is available to compute citywide terrestrial medians.",
+  "out_of_scope_uses": [
+    "Future-climate projection or multi-decade scenario forecasting.",
+    "Causal estimation of urban cooling interventions (e.g., planting trees).",
+    "Direct proxy for 2-metre air temperature, wet-bulb temperature, or UTCI.",
+    "Cloud-covered or partial-coverage scenes where terrestrial reference medians cannot be reliably estimated."
+  ],
+  "selection_rationale": "Selected Candidate A2 (12 features: Core 8 + Scene-Relative Optical 4) over Candidate A1 (16 features: Core 8 + Raw Optical 4 + Scene-Relative Optical 4) under the parsimony principle. On Combined 2025 deployment-reference validation, A1 vs A2 RMSE is virtually tied (1.7555 vs 1.7582\u00b0C, \u0394 = 0.0027\u00b0C; A2 has higher Spearman 0.7118 vs 0.7110 and wins Fold 2 by 0.0274\u00b0C). On Buffered Spatial r5, A2 is within 0.0191\u00b0C (1.7554 vs 1.7363\u00b0C) while eliminating four severe collinear raw/delta pairs (r = 0.89\u20130.98) that caused fold-to-fold SHAP instability.",
+  "target_definition": {
+    "column": "delta_lst_median_c",
+    "units": "degrees Celsius (scene-relative anomaly)",
+    "formula": "cell_lst_median_c - scene_terrestrial_median_lst_c",
+    "native_thermal_resolution": "~100 m TIRS resampled to 30 m and aggregated to H3 r8"
+  },
+  "training_data": {
+    "dataset_parquet": "backend/data/cache/lst/bengaluru/ml/stage5b_morphology/bengaluru_lst_ml_dataset_r8_stage5b.parquet",
+    "terrestrial_rows": 79535,
+    "unique_terrestrial_h3_cells": 4702,
+    "unique_scenes": 19,
+    "temporal_coverage": "2021-2025, pre-monsoon March-May",
+    "rows_by_year": {
+      "2021": 11745,
+      "2022": 11421,
+      "2023": 8836,
+      "2024": 29930,
+      "2025": 17603
+    },
+    "excluded_water_heavy_rows": 462,
+    "water_heavy_cells_excluded": true
+  },
+  "final_fitting_procedure": {
+    "artifact_type": "final_production_refit",
+    "refitted_on_full_terrestrial_dataset": true,
+    "includes_2025_observations": true,
+    "included_2025_rows": 17603,
+    "total_fitted_rows": 79535,
+    "excluded_rows": 462,
+    "exclusion_rule": "is_terrestrial_baseline_cell == False (water_fraction >= 0.20)",
+    "separation_from_validation": "The frozen model.cbm binary was refitted on all 79,535 eligible terrestrial rows (2021-2025, including 17,603 rows from 2025) after validation was completed. All reported validation metrics were estimated separately using out-of-fold models (5-fold Buffered Spatial r5 with 2-ring buffer, and 5-fold Combined 2025 Spatio-Temporal trained strictly on 2021-2024 excluding all 2025 rows and held-out r5 groups)."
+  },
+  "features": {
+    "model_features": [
+      "tree_cover_fraction",
+      "built_up_fraction",
+      "cropland_fraction",
+      "grassland_fraction",
+      "shrubland_fraction",
+      "bare_land_fraction",
+      "water_fraction",
+      "log1p_population_density_per_km2",
+      "delta_ndvi",
+      "delta_ndbi",
+      "delta_mndwi",
+      "delta_albedo"
+    ],
+    "feature_descriptions": {
+      "tree_cover_fraction": "ESA WorldCover 2021 10m zonal fraction (class 10)",
+      "built_up_fraction": "ESA WorldCover 2021 10m zonal fraction (class 50)",
+      "cropland_fraction": "ESA WorldCover 2021 10m zonal fraction (class 40)",
+      "grassland_fraction": "ESA WorldCover 2021 10m zonal fraction (class 30)",
+      "shrubland_fraction": "ESA WorldCover 2021 10m zonal fraction (class 20)",
+      "bare_land_fraction": "ESA WorldCover 2021 10m zonal fraction (class 60)",
+      "water_fraction": "ESA WorldCover 2021 10m zonal fraction (class 80)",
+      "log1p_population_density_per_km2": "WorldPop 2020 constrained 100m log1p(density/km^2); native NaN preserved",
+      "delta_ndvi": "Incoming-scene terrestrial-centered NDVI anomaly (SR_B5, SR_B4)",
+      "delta_ndbi": "Incoming-scene terrestrial-centered NDBI anomaly (SR_B6, SR_B5)",
+      "delta_mndwi": "Incoming-scene terrestrial-centered MNDWI anomaly (SR_B3, SR_B6)",
+      "delta_albedo": "Incoming-scene terrestrial-centered Liang (2001) shortwave albedo anomaly"
+    }
+  },
+  "model_configuration": {
+    "algorithm": "CatBoostRegressor",
+    "hyperparameters": {
+      "depth": 5,
+      "learning_rate": 0.08,
+      "iterations": 130,
+      "l2_leaf_reg": 10.0,
+      "random_strength": 1.0,
+      "min_data_in_leaf": 10,
+      "random_seed": 42
+    },
+    "preprocessing": "Native CatBoost NaN handling for log1p_population_density_per_km2; scene-relative centering on incoming terrestrial median."
+  },
+  "validation_metrics": {
+    "buffered_spatial_r5_inductive": {
+      "pooled": {
+        "n": 79535,
+        "mae_c": 1.3192,
+        "rmse_c": 1.7554,
+        "r2": 0.6099,
+        "within_scene_spearman": 0.7755,
+        "within_scene_mean_centered_rmse_c": 1.7499
+      },
+      "folds": [
+        {
+          "fold": 0,
+          "val_rows": 15840,
+          "n": 15840,
+          "mae_c": 1.1792,
+          "rmse_c": 1.5507,
+          "r2": 0.6309,
+          "within_scene_spearman": 0.8156,
+          "within_scene_mean_centered_rmse_c": 1.439
+        },
+        {
+          "fold": 1,
+          "val_rows": 15935,
+          "n": 15935,
+          "mae_c": 1.2849,
+          "rmse_c": 1.7029,
+          "r2": 0.6515,
+          "within_scene_spearman": 0.8133,
+          "within_scene_mean_centered_rmse_c": 1.5433
+        },
+        {
+          "fold": 2,
+          "val_rows": 15881,
+          "n": 15881,
+          "mae_c": 1.3437,
+          "rmse_c": 1.8101,
+          "r2": 0.5267,
+          "within_scene_spearman": 0.7581,
+          "within_scene_mean_centered_rmse_c": 1.5529
+        },
+        {
+          "fold": 3,
+          "val_rows": 16108,
+          "n": 16108,
+          "mae_c": 1.4325,
+          "rmse_c": 1.9605,
+          "r2": 0.5326,
+          "within_scene_spearman": 0.738,
+          "within_scene_mean_centered_rmse_c": 1.8639
+        },
+        {
+          "fold": 4,
+          "val_rows": 15771,
+          "n": 15771,
+          "mae_c": 1.3539,
+          "rmse_c": 1.7234,
+          "r2": 0.6096,
+          "within_scene_spearman": 0.8293,
+          "within_scene_mean_centered_rmse_c": 1.3396
+        }
+      ],
+      "max_mem_vs_disk_diff": 0.0
+    },
+    "combined_2025_deployment_reference": {
+      "pooled": {
+        "n": 17603,
+        "mae_c": 1.3494,
+        "rmse_c": 1.7582,
+        "r2": 0.4592,
+        "within_scene_spearman": 0.7118,
+        "within_scene_mean_centered_rmse_c": 1.7494
+      },
+      "folds": [
+        {
+          "fold": 0,
+          "val_rows": 3548,
+          "n": 3548,
+          "mae_c": 1.3219,
+          "rmse_c": 1.7266,
+          "r2": 0.3608,
+          "within_scene_spearman": 0.6944,
+          "within_scene_mean_centered_rmse_c": 1.7132
+        },
+        {
+          "fold": 1,
+          "val_rows": 3534,
+          "n": 3534,
+          "mae_c": 1.3774,
+          "rmse_c": 1.7834,
+          "r2": 0.4407,
+          "within_scene_spearman": 0.6809,
+          "within_scene_mean_centered_rmse_c": 1.7518
+        },
+        {
+          "fold": 2,
+          "val_rows": 3406,
+          "n": 3406,
+          "mae_c": 1.2667,
+          "rmse_c": 1.7044,
+          "r2": 0.4577,
+          "within_scene_spearman": 0.7155,
+          "within_scene_mean_centered_rmse_c": 1.6506
+        },
+        {
+          "fold": 3,
+          "val_rows": 3490,
+          "n": 3490,
+          "mae_c": 1.2728,
+          "rmse_c": 1.731,
+          "r2": 0.5522,
+          "within_scene_spearman": 0.7569,
+          "within_scene_mean_centered_rmse_c": 1.696
+        },
+        {
+          "fold": 4,
+          "val_rows": 3625,
+          "n": 3625,
+          "mae_c": 1.5005,
+          "rmse_c": 1.8381,
+          "r2": 0.4201,
+          "within_scene_spearman": 0.7433,
+          "within_scene_mean_centered_rmse_c": 1.548
+        }
+      ],
+      "max_mem_vs_disk_diff": 0.0
+    },
+    "combined_2025_strict_historical_fallback_diagnostic": {
+      "pooled": {
+        "n": 17603,
+        "mae_c": 1.5651,
+        "rmse_c": 2.0379,
+        "r2": 0.2735,
+        "within_scene_spearman": 0.7097,
+        "within_scene_mean_centered_rmse_c": 1.6967
+      },
+      "folds": [
+        {
+          "fold": 0,
+          "val_rows": 3548,
+          "n": 3548,
+          "mae_c": 1.5058,
+          "rmse_c": 2.0132,
+          "r2": 0.1309,
+          "within_scene_spearman": 0.6956,
+          "within_scene_mean_centered_rmse_c": 1.6419
+        },
+        {
+          "fold": 1,
+          "val_rows": 3534,
+          "n": 3534,
+          "mae_c": 1.5864,
+          "rmse_c": 2.0783,
+          "r2": 0.2403,
+          "within_scene_spearman": 0.6819,
+          "within_scene_mean_centered_rmse_c": 1.6602
+        },
+        {
+          "fold": 2,
+          "val_rows": 3406,
+          "n": 3406,
+          "mae_c": 1.5263,
+          "rmse_c": 1.9841,
+          "r2": 0.2651,
+          "within_scene_spearman": 0.7239,
+          "within_scene_mean_centered_rmse_c": 1.581
+        },
+        {
+          "fold": 3,
+          "val_rows": 3490,
+          "n": 3490,
+          "mae_c": 1.3487,
+          "rmse_c": 1.792,
+          "r2": 0.5201,
+          "within_scene_spearman": 0.7577,
+          "within_scene_mean_centered_rmse_c": 1.6502
+        },
+        {
+          "fold": 4,
+          "val_rows": 3625,
+          "n": 3625,
+          "mae_c": 1.8472,
+          "rmse_c": 2.2798,
+          "r2": 0.1079,
+          "within_scene_spearman": 0.7344,
+          "within_scene_mean_centered_rmse_c": 1.5195
+        }
+      ],
+      "max_mem_vs_disk_diff": 0.0
+    }
+  },
+  "empirical_land_cover_residuals_oof": [
+    {
+      "dominant_land_cover": "bare_sparse_vegetation",
+      "n_oof_obs": 172,
+      "rmse_c": 2.0908,
+      "mae_c": 1.5854,
+      "bias_pred_minus_true_c": 0.7876,
+      "empirical_p05_residual_c": -2.0667,
+      "empirical_p95_residual_c": 3.2124
+    },
+    {
+      "dominant_land_cover": "built_up",
+      "n_oof_obs": 16773,
+      "rmse_c": 1.4071,
+      "mae_c": 1.1046,
+      "bias_pred_minus_true_c": -0.0036,
+      "empirical_p05_residual_c": -2.4466,
+      "empirical_p95_residual_c": 2.0725
+    },
+    {
+      "dominant_land_cover": "cropland",
+      "n_oof_obs": 47852,
+      "rmse_c": 1.7959,
+      "mae_c": 1.3314,
+      "bias_pred_minus_true_c": 0.0049,
+      "empirical_p05_residual_c": -2.6857,
+      "empirical_p95_residual_c": 3.0403
+    },
+    {
+      "dominant_land_cover": "grassland",
+      "n_oof_obs": 2158,
+      "rmse_c": 2.2156,
+      "mae_c": 1.729,
+      "bias_pred_minus_true_c": 0.3897,
+      "empirical_p05_residual_c": -2.9329,
+      "empirical_p95_residual_c": 3.8814
+    },
+    {
+      "dominant_land_cover": "shrubland",
+      "n_oof_obs": 6658,
+      "rmse_c": 1.9671,
+      "mae_c": 1.5236,
+      "bias_pred_minus_true_c": 0.0812,
+      "empirical_p05_residual_c": -2.9702,
+      "empirical_p95_residual_c": 3.4645
+    },
+    {
+      "dominant_land_cover": "tree_cover",
+      "n_oof_obs": 5922,
+      "rmse_c": 1.8577,
+      "mae_c": 1.4414,
+      "bias_pred_minus_true_c": 0.1825,
+      "empirical_p05_residual_c": -2.7204,
+      "empirical_p95_residual_c": 3.5171
+    }
+  ],
+  "known_failure_modes": [
+    "Degrades by ~0.28\u00b0C if incoming-scene terrestrial optical medians are unavailable and substituted with historical medians (blocked by inference contract).",
+    "Higher residuals in peri-urban cropland/grassland/shrubland fringes (RMSE ~1.8\u20132.2\u00b0C) than dense urban built-up cells (RMSE ~1.2\u20131.35\u00b0C).",
+    "Degraded accuracy in late-May partial-cloud / convective shower scenes (e.g. LC09_20240505, RMSE ~2.9\u00b0C).",
+    "Temporal mismatch between static WorldCover 2021 / WorldPop 2020 and rapid 2021-2025 peri-urban construction."
+  ],
+  "runtime_requirements": {
+    "inference_helper": "backend/app/services/urban_lst_inference.py::TrackANowcastingPredictor",
+    "requires_incoming_optical_scene": true,
+    "training_script": "backend/scripts/freeze_stage6b_models.py"
+  },
+  "artifact": {
+    "model_binary_path": "backend/models/bengaluru_lst/track_a_nowcasting_v1/model.cbm",
+    "model_binary_bytes": 85368,
+    "model_binary_sha256": "876c3159f8de1e1e8f55f52f7630b29ec6328a6000fac2c60fa720196fbdc2ea"
+  }
+}

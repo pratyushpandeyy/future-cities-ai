@@ -1,0 +1,52 @@
+{
+  "schema_version": "bengaluru_lst_track_a_schema_v1",
+  "model_version": "track_a_nowcasting_v1",
+  "target_column": "delta_lst_median_c",
+  "core_features": [
+    "tree_cover_fraction",
+    "built_up_fraction",
+    "cropland_fraction",
+    "grassland_fraction",
+    "shrubland_fraction",
+    "bare_land_fraction",
+    "water_fraction",
+    "log1p_population_density_per_km2"
+  ],
+  "scene_relative_optical_features": [
+    "delta_ndvi",
+    "delta_ndbi",
+    "delta_mndwi",
+    "delta_albedo"
+  ],
+  "required_raw_optical_columns": [
+    "ndvi_median",
+    "ndbi_median",
+    "mndwi_median",
+    "albedo_median"
+  ],
+  "model_features": [
+    "tree_cover_fraction",
+    "built_up_fraction",
+    "cropland_fraction",
+    "grassland_fraction",
+    "shrubland_fraction",
+    "bare_land_fraction",
+    "water_fraction",
+    "log1p_population_density_per_km2",
+    "delta_ndvi",
+    "delta_ndbi",
+    "delta_mndwi",
+    "delta_albedo"
+  ],
+  "nullable_features": [
+    "log1p_population_density_per_km2"
+  ],
+  "scene_reference_contract": {
+    "formula": "delta_feature = cell_feature - median_terrestrial(feature | incoming_scene)",
+    "terrestrial_rule": "is_terrestrial_baseline_cell == True (water_fraction < 0.20)",
+    "min_terrestrial_cells": 2000,
+    "min_terrestrial_coverage_fraction": 0.6,
+    "min_optical_valid_pixel_fraction": 0.7,
+    "silent_historical_fallback_allowed": false
+  }
+}

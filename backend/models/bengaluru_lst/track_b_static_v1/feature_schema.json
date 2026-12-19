@@ -1,0 +1,51 @@
+{
+  "schema_version": "bengaluru_lst_track_b_schema_v1",
+  "model_version": "track_b_static_v1",
+  "target_column": "delta_lst_median_c",
+  "core_features": [
+    "tree_cover_fraction",
+    "built_up_fraction",
+    "cropland_fraction",
+    "grassland_fraction",
+    "shrubland_fraction",
+    "bare_land_fraction",
+    "water_fraction",
+    "log1p_population_density_per_km2"
+  ],
+  "terrain_features": [
+    "elevation_median_m",
+    "slope_deg_median",
+    "aspect_northness",
+    "aspect_eastness",
+    "tpi_500m_median_m"
+  ],
+  "model_features": [
+    "tree_cover_fraction",
+    "built_up_fraction",
+    "cropland_fraction",
+    "grassland_fraction",
+    "shrubland_fraction",
+    "bare_land_fraction",
+    "water_fraction",
+    "log1p_population_density_per_km2",
+    "elevation_median_m",
+    "slope_deg_median",
+    "aspect_northness",
+    "aspect_eastness",
+    "tpi_500m_median_m"
+  ],
+  "nullable_features": [
+    "log1p_population_density_per_km2"
+  ],
+  "uses_satellite_optical_inputs": false,
+  "excluded_descriptive_context_features": [
+    "building_footprint_coverage_fraction",
+    "building_count_density_per_km2",
+    "mean_building_footprint_area_m2",
+    "median_building_footprint_area_m2",
+    "building_area_iqr_m2",
+    "road_length_density_km_per_km2",
+    "major_road_length_density_km_per_km2",
+    "intersection_density_per_km2"
+  ]
+}
