@@ -5,7 +5,10 @@ from app.models.schemas import (
     ClimateProviderStatus,
     ClimateRasterSample,
 )
-from app.services.climate_data.climate_raster_service import sample_demo_grid
+from app.services.climate_data.climate_raster_service import (
+    sample_demo_grid,
+    unavailable_raster_sample,
+)
 from app.services.climate_data.broker import ClimateDataBroker as CloudFirstClimateDataBroker
 from app.services.climate_data.providers.base import ClimateDataRequest
 from app.services.climate_data.providers.local_worldclim import (
@@ -38,7 +41,7 @@ class ClimateDataBroker:
         self,
         request: ClimateDataRequest,
         *,
-        allow_demo_fallback: bool = True,
+        allow_demo_fallback: bool = False,
     ) -> ClimateRasterSample | None:
         cache_scope = ",".join(self.provider_order)
         cached = self.cache.get(request, scope=cache_scope)
@@ -69,7 +72,22 @@ class ClimateDataBroker:
                 return enriched
 
         if not allow_demo_fallback:
-            return None
+            return unavailable_raster_sample(
+                layer_type=request.variable,
+                variable=request.variable,
+                scenario=request.scenario,
+                model=request.model,
+                year=request.year,
+                month=request.month,
+                resolution=request.resolution,
+                reason=(
+                    f"No configured climate provider ({', '.join(self.provider_order)}) "
+                    f"returned real data for scenario='{request.scenario}', "
+                    f"variable='{request.variable}', model='{request.model or 'auto'}', "
+                    f"year={request.year}, month={request.month}. "
+                    "Synthetic demo fallback is disabled unless explicitly requested."
+                ),
+            )
 
         fallback = sample_demo_grid(
             request.latitude,
@@ -83,6 +101,7 @@ class ClimateDataBroker:
         return fallback.model_copy(
             update={
                 "provider": "demo_grid",
+                "is_synthetic_demo": True,
                 "cache_hit": False,
             },
         )
@@ -110,7 +129,7 @@ def sample_climate_data(
     variable: str,
     model: str | None = None,
     resolution: str = "2.5m",
-    allow_demo_fallback: bool = True,
+    allow_demo_fallback: bool = False,
 ) -> ClimateRasterSample | None:
     return ClimateDataBroker().sample(
         ClimateDataRequest(

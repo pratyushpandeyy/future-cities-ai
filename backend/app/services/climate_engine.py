@@ -113,9 +113,17 @@ def compute_scenario_score(
             latitude=location.latitude,
             longitude=location.longitude,
             layer_type="heat_stress",
+            year=payload.year,
+            scenario=payload.climateScenario,
+            model=payload.climateModel,
+            allow_demo_fallback=False,
         )
     raster_heat_adjustment = (
-        (raster_sample.sampled_value - 0.5) * 18 if raster_sample else 0
+        (raster_sample.sampled_value - 0.5) * 18
+        if raster_sample
+        and not raster_sample.unavailable
+        and raster_sample.sampled_value is not None
+        else 0
     )
     model_heat_adjustment = (
         model_prediction.heat_adjustment if model_prediction else 0
@@ -328,8 +336,27 @@ def build_data_evidence(
             ),
         )
 
+    if raster_sample.unavailable:
+        return ClimateDataEvidence(
+            data_mode="climate_raster_unavailable",
+            source_label="Climate raster unavailable",
+            confidence="Low",
+            sampled_variable=raster_sample.variable or raster_sample.layer_type,
+            sampled_value=None,
+            sampled_unit=None,
+            model=raster_sample.model,
+            scenario=raster_sample.scenario,
+            period=raster_sample.period,
+            month=raster_sample.month,
+            grid_cell_id=None,
+            dataset_resolution=raster_sample.dataset_resolution,
+            cache_hit=False,
+            warning=raster_sample.unavailable_reason
+            or "Requested CMIP6 climate raster is unavailable; no synthetic demo data was substituted.",
+        )
+
     provider = raster_sample.provider or raster_sample.raster_source
-    is_demo = raster_sample.is_fallback or "demo" in provider.lower()
+    is_demo = raster_sample.is_synthetic_demo or raster_sample.is_fallback or "demo" in provider.lower()
     is_worldclim = "worldclim" in provider.lower()
     is_nasa = "nasa" in provider.lower() or "nex" in provider.lower()
 

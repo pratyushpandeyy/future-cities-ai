@@ -8,6 +8,7 @@ from app.models.schemas import (
     ScenarioScoreResponse,
     FeatureBuildRequest,
 )
+from app.services.climate_data.ssp_resolution import resolve_ssp_scenario
 from app.services.climate_engine import compute_scenario_score
 from app.services.geocoding import geocode_location
 
@@ -226,10 +227,11 @@ def score_scenario(payload: ScenarioScoreRequest | ScenarioInput) -> ScenarioSco
 
     spatial = resolve_spatial_context(payload.location)
     location = spatial.resolved_location
-    climate_scenario = select_climate_scenario(
-        warming_level=payload.warmingLevel,
+    ssp_resolution = resolve_ssp_scenario(
         requested_scenario=payload.climateScenario,
+        warming_level=payload.warmingLevel,
     )
+    climate_scenario = ssp_resolution.scenario
     feature_vector = build_climate_feature_vector(
         FeatureBuildRequest(
             query=payload.location,
@@ -269,6 +271,9 @@ def score_scenario(payload: ScenarioScoreRequest | ScenarioInput) -> ScenarioSco
             "scientific_sources": evidence_summary.scientific_sources,
             "confidence_notes": evidence_summary.confidence_notes,
             "ai_evidence_package": ai_evidence_package,
+            "resolved_ssp": ssp_resolution.scenario,
+            "ssp_label": ssp_resolution.label,
+            "ssp_resolution_source": ssp_resolution.resolution_source,
         },
     )
 
@@ -278,17 +283,10 @@ def select_climate_scenario(
     warming_level: float,
     requested_scenario: str | None,
 ) -> str:
-    if requested_scenario and requested_scenario != "ssp245":
-        return requested_scenario
-
-    if warming_level < 2.0:
-        return "ssp126"
-    if warming_level < 2.8:
-        return "ssp245"
-    if warming_level < 3.4:
-        return "ssp370"
-
-    return "ssp585"
+    return resolve_ssp_scenario(
+        requested_scenario=requested_scenario,
+        warming_level=warming_level,
+    ).scenario
 
 
 def compare_scenarios(payload: ScenarioCompareRequest) -> ScenarioCompareResponse:

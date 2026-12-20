@@ -1,11 +1,15 @@
 import unittest
-from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.climate_data.processors.geotiff_sampler import GeoTiffPointSample
+from app.services.climate_data.bengaluru_climate_store import (
+    EXPECTED_MODELS,
+    EXPECTED_PERIODS,
+    PixelClimateStat,
+)
+from app.services.climate_data.ssp_resolution import SUPPORTED_SSPS
 from app.services.urban_climate import (
     cached_urban_climate,
     get_urban_climate,
@@ -21,7 +25,7 @@ class UrbanClimateTests(unittest.TestCase):
         cached_urban_climate.cache_clear()
 
     def test_bengaluru_supported_with_mock_worldclim_samples(self):
-        with patched_worldclim_sources():
+        with patched_deployment_store():
             response = get_urban_climate(
                 location="Whitefield, Bengaluru",
                 year=2050,
@@ -52,7 +56,7 @@ class UrbanClimateTests(unittest.TestCase):
         self.assertEqual(response.data_quality, "unsupported_city")
 
     def test_h3_ids_align_with_urban_grid(self):
-        with patched_worldclim_sources():
+        with patched_deployment_store():
             response = get_urban_climate(
                 location="Bengaluru",
                 year=2050,
@@ -68,7 +72,7 @@ class UrbanClimateTests(unittest.TestCase):
         )
 
     def test_provider_provenance_survives(self):
-        with patched_worldclim_sources():
+        with patched_deployment_store():
             response = get_urban_climate(
                 location="Bengaluru",
                 year=2050,
@@ -86,9 +90,10 @@ class UrbanClimateTests(unittest.TestCase):
         self.assertEqual(tmax.resolved_climate_period, "2041-2060")
         self.assertEqual(tmax.sampling_method, "bulk_h3_centroid_sample")
         self.assertFalse(tmax.fallback)
+        self.assertFalse(tmax.is_ensemble)
 
     def test_h3_resolution_is_not_climate_native_resolution(self):
-        with patched_worldclim_sources():
+        with patched_deployment_store():
             response = get_urban_climate(
                 location="Bengaluru",
                 year=2050,
@@ -104,7 +109,7 @@ class UrbanClimateTests(unittest.TestCase):
         self.assertTrue(any("H3 cells are analytical" in warning for warning in response.warnings))
 
     def test_derived_exposures_use_available_features(self):
-        with patched_worldclim_sources():
+        with patched_deployment_store():
             response = get_urban_climate(
                 location="Bengaluru",
                 year=2050,
@@ -120,8 +125,8 @@ class UrbanClimateTests(unittest.TestCase):
         self.assertIn("future_tmax_c", cell.thermal_range.features_used)
         self.assertIn("future_tmin_c", cell.thermal_range.features_used)
 
-    def test_missing_rasters_are_marked_unavailable(self):
-        with patch("app.services.urban_climate.find_worldclim_file", return_value=None):
+    def test_missing_data_is_marked_unavailable(self):
+        with patched_deployment_store(empty=True):
             response = get_urban_climate(
                 location="Bengaluru",
                 year=2050,
@@ -136,7 +141,7 @@ class UrbanClimateTests(unittest.TestCase):
         self.assertIn("marked unavailable", response.warnings[0])
 
     def test_precipitation_change_pct_needs_real_baseline(self):
-        with patched_worldclim_sources():
+        with patched_deployment_store():
             response = get_urban_climate(
                 location="Bengaluru",
                 year=2050,
@@ -149,8 +154,8 @@ class UrbanClimateTests(unittest.TestCase):
         self.assertTrue(change.unavailable)
         self.assertIn("historical/reference", change.method)
 
-    def test_bulk_sampling_is_by_variable_not_per_cell(self):
-        with patched_worldclim_sources() as sampler:
+    def test_bulk_sampling_is_single_store_query_not_per_cell(self):
+        with patched_deployment_store() as fake_store:
             get_urban_climate(
                 location="Bengaluru",
                 year=2050,
@@ -159,10 +164,10 @@ class UrbanClimateTests(unittest.TestCase):
                 limit=12,
             )
 
-        self.assertEqual(sampler.call_count, 3)
+        self.assertEqual(fake_store.query_cells.call_count, 1)
 
     def test_repeated_requests_are_deterministic(self):
-        with patched_worldclim_sources():
+        with patched_deployment_store():
             first = get_urban_climate(
                 location="Bengaluru",
                 year=2050,
@@ -201,7 +206,7 @@ class UrbanClimateTests(unittest.TestCase):
         self.assertEqual(first_values, second_values)
 
     def test_api_endpoint_returns_urban_climate_response(self):
-        with patched_worldclim_sources():
+        with patched_deployment_store():
             client = TestClient(app)
             response = client.get(
                 "/api/urban-climate",
@@ -219,65 +224,61 @@ class UrbanClimateTests(unittest.TestCase):
         self.assertTrue(payload["supported"])
         self.assertEqual(payload["cell_count"], 5)
         self.assertEqual(payload["resolved_climate_period"], "2041-2060")
+        self.assertEqual(payload["resolved_ssp"], "ssp245")
         self.assertIn("future_tmax_c", payload["cell_features"][0])
 
 
-def patched_worldclim_sources():
-    locate_patch = patch(
-        "app.services.urban_climate.find_worldclim_file",
-        side_effect=fake_find_worldclim_file,
+def patched_deployment_store(*, empty: bool = False):
+    fake_store = MagicMock()
+    fake_store.available_models = EXPECTED_MODELS
+    fake_store.available_scenarios = SUPPORTED_SSPS
+    fake_store.available_periods = EXPECTED_PERIODS
+    fake_store.manifest = {
+        "schema_version": "bengaluru_worldclim_cmip6_v1",
+        "packaged_at_utc": "2026-12-20T00:00:00+00:00",
+        "assets": {
+            "pixels": {"filename": "bengaluru_worldclim_cmip6_pixels_v1.parquet"},
+        },
+    }
+
+    def fake_query_cells(*, cells, scenario, period, month, model=None):
+        if empty:
+            return {"tmax": {}, "tmin": {}, "prec": {}}
+        is_ens = not model or model == "ensemble_median"
+        out = {"tmax": {}, "tmin": {}, "prec": {}}
+        for idx, (cell_id, _lat, _lon) in enumerate(cells):
+            for var, base in (("tmax", 31.5), ("tmin", 22.4), ("prec", 180.0)):
+                val = base + (idx % 4)
+                out[var][cell_id] = PixelClimateStat(
+                    value=val,
+                    native_row=1845 + (idx % 3),
+                    native_col=6180 + (idx % 3),
+                    model="ensemble_median" if is_ens else model,
+                    is_ensemble=is_ens,
+                    ensemble_median=val if is_ens else None,
+                    ensemble_mean=val + 0.1 if is_ens else None,
+                    ensemble_min=val - 0.5 if is_ens else None,
+                    ensemble_max=val + 0.7 if is_ens else None,
+                    gcm_count=3 if is_ens else 1,
+                    models_used=EXPECTED_MODELS if is_ens else (model,),
+                )
+        return out
+
+    fake_store.query_cells.side_effect = fake_query_cells
+    store_patch = patch(
+        "app.services.urban_climate.get_bengaluru_climate_store",
+        return_value=fake_store,
     )
-    sample_patch = patch(
-        "app.services.urban_climate.sample_geotiff_points",
-        side_effect=fake_sample_geotiff_points,
-    )
-    locate_patch.start()
-    sampler = sample_patch.start()
 
     class PatchContext:
         def __enter__(self):
-            return sampler
+            store_patch.start()
+            return fake_store
 
         def __exit__(self, exc_type, exc, tb):
-            sample_patch.stop()
-            locate_patch.stop()
+            store_patch.stop()
 
     return PatchContext()
-
-
-def fake_find_worldclim_file(
-    *,
-    year: int,
-    scenario: str,
-    variable: str,
-    model: str | None = None,
-    resolution: str = "2.5m",
-):
-    period = "2041-2060" if 2041 <= year <= 2060 else "2021-2040"
-    resolved_model = model or "MPI-ESM1-2-HR"
-    return Path(f"/fake/{variable}_{resolved_model}_{scenario}_{period}.tif"), resolved_model, period
-
-
-def fake_sample_geotiff_points(path: Path, points: list[tuple[str, float, float]], *, band: int):
-    path_text = str(path)
-    if "tmax" in path_text:
-        base = 315.0
-    elif "tmin" in path_text:
-        base = 224.0
-    else:
-        base = 180.0
-
-    return {
-        cell_id: GeoTiffPointSample(
-            value=base + (index % 4),
-            row=100 + index,
-            column=200 + index,
-            band=band,
-            crs="EPSG:4326",
-            nodata=-9999,
-        )
-        for index, (cell_id, _latitude, _longitude) in enumerate(points)
-    }
 
 
 if __name__ == "__main__":

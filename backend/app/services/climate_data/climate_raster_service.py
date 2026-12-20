@@ -2,11 +2,51 @@ from app.models.schemas import ClimateRasterSample
 from app.services.climate_data.loaders.json_grid_loader import load_demo_grid
 from app.services.climate_data.loaders.worldclim_locator import (
     find_worldclim_file,
+    period_for_year,
 )
 from app.services.climate_data.processors.geotiff_sampler import (
     sample_geotiff_point,
 )
 from app.services.climate_data.processors.grid_sampler import nearest_grid_cell
+
+
+def unavailable_raster_sample(
+    *,
+    layer_type: str,
+    variable: str | None = None,
+    scenario: str | None = None,
+    model: str | None = None,
+    year: int | None = None,
+    month: int | None = None,
+    resolution: str = "2.5m",
+    reason: str,
+) -> ClimateRasterSample:
+    resolved_period: str | None = None
+    if year is not None:
+        try:
+            resolved_period = period_for_year(year)
+        except ValueError:
+            resolved_period = None
+    return ClimateRasterSample(
+        sampled_value=None,
+        grid_cell_id=None,
+        raster_source="unavailable",
+        dataset_name="Climate raster unavailable",
+        dataset_resolution=resolution,
+        layer_type=layer_type,
+        unit=None,
+        variable=variable or layer_type,
+        model=model,
+        scenario=scenario,
+        period=resolved_period,
+        month=month,
+        is_fallback=True,
+        is_synthetic_demo=False,
+        unavailable=True,
+        unavailable_reason=reason,
+        provider="unavailable",
+        cache_hit=False,
+    )
 
 
 def sample_climate_raster(
@@ -20,8 +60,10 @@ def sample_climate_raster(
     model: str | None = None,
     resolution: str = "2.5m",
     prefer_worldclim: bool = False,
+    allow_demo_fallback: bool = False,
 ) -> ClimateRasterSample | None:
     normalized_layer = normalize_layer_type(layer_type)
+    variable = worldclim_variable(normalized_layer)
 
     if prefer_worldclim and year is not None:
         worldclim_sample = sample_worldclim_future(
@@ -32,13 +74,29 @@ def sample_climate_raster(
             month=month,
             model=model,
             resolution=resolution,
-            variable=worldclim_variable(normalized_layer),
+            variable=variable,
         )
 
         if worldclim_sample:
             return worldclim_sample
 
-    return sample_demo_grid(latitude, longitude, normalized_layer)
+    if allow_demo_fallback:
+        return sample_demo_grid(latitude, longitude, normalized_layer)
+
+    return unavailable_raster_sample(
+        layer_type=normalized_layer,
+        variable=variable,
+        scenario=scenario,
+        model=model,
+        year=year,
+        month=month,
+        resolution=resolution,
+        reason=(
+            f"No real CMIP6 climate raster is available for scenario='{scenario}', "
+            f"variable='{variable}', model='{model or 'auto'}', year={year}, month={month}. "
+            "Synthetic demo fallback is disabled unless explicitly requested."
+        ),
+    )
 
 
 def sample_worldclim_future(
@@ -119,12 +177,15 @@ def sample_demo_grid(
         sampled_value=round(float(cell["value"]), 3),
         grid_cell_id=str(cell["id"]),
         raster_source=str(dataset["raster_source"]),
-        dataset_name=str(dataset["dataset_name"]),
+        dataset_name=f"{dataset['dataset_name']} (synthetic demo)",
         dataset_resolution=str(dataset["dataset_resolution"]),
         layer_type=normalized_layer,
         unit="normalized_0_1",
         variable=normalized_layer,
         is_fallback=True,
+        is_synthetic_demo=True,
+        unavailable=False,
+        provider="demo_grid",
     )
 
 

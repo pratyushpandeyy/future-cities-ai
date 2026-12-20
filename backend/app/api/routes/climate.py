@@ -88,10 +88,8 @@ def raster_sample(
             model=model,
             resolution=resolution,
             prefer_worldclim=source == "worldclim",
+            allow_demo_fallback=source == "demo",
         )
-
-        if source == "worldclim" and sample and sample.is_fallback:
-            sample = None
 
     if not sample:
         raise HTTPException(status_code=404, detail="Climate raster layer not found")
