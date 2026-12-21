@@ -165,6 +165,8 @@ def with_metadata(chunk: dict[str, Any], source: str) -> dict[str, object]:
         or infer_time_horizon(chunk.get("text", "")),
         "credibility_tier": existing_metadata.get("credibility_tier")
         or credibility_tier_for_publisher(str(source_info.get("publisher") or "")),
+        "evidence_type": existing_metadata.get("evidence_type")
+        or infer_evidence_type(str(source_info.get("publisher") or ""), tags),
         "chunk_id": chunk.get("chunk_id"),
         **existing_metadata,
     }
@@ -274,17 +276,27 @@ def first_known_hazard(tags: list[str]) -> str | None:
 def infer_geography(text: str) -> str:
     lowered = text.lower()
     geography_keywords = {
-        "india": ["india", "bengaluru", "mumbai", "delhi", "chennai", "pune"],
+        "india": ["india", "bengaluru", "bangalore", "mumbai", "delhi", "chennai", "pune"],
         "europe": ["europe", "madrid", "paris", "manchester", "istanbul"],
         "coastal": ["coastal", "sea level", "storm surge"],
         "global": ["global", "worldwide", "cities"],
     }
 
     for geography, keywords in geography_keywords.items():
-        if any(keyword in lowered for keyword in keywords):
+        if any(re.search(rf"\b{re.escape(keyword)}\b", lowered) for keyword in keywords):
             return geography
 
     return "global"
+
+
+def infer_evidence_type(publisher: str, tags: list[str]) -> str:
+    normalized = publisher.lower()
+    tag_set = {t.lower() for t in tags}
+    if "methodology" in tag_set or "shap" in tag_set or "delta_lst" in tag_set:
+        return "methodology_note"
+    if "city climate" in normalized or "c40" in normalized or "city climate plans" in tag_set:
+        return "policy_plan"
+    return "scientific_literature"
 
 
 def credibility_tier_for_publisher(publisher: str) -> str:
@@ -292,12 +304,14 @@ def credibility_tier_for_publisher(publisher: str) -> str:
 
     if "ipcc" in normalized:
         return "tier_1_scientific_assessment"
-    if "world health organization" in normalized or normalized == "who":
+    if "world health organization" in normalized or normalized == "who" or "lancet" in normalized:
         return "tier_1_public_health"
-    if "nasa" in normalized or "noaa" in normalized:
+    if any(k in normalized for k in ("nasa", "noaa", "usgs", "epa", "wmo")):
         return "tier_1_scientific_agency"
     if "copernicus" in normalized or "worldclim" in normalized:
         return "tier_1_climate_service"
+    if "landscape and urban planning" in normalized or "neurips" in normalized:
+        return "tier_1_peer_reviewed"
     if "city climate" in normalized or "c40" in normalized:
         return "tier_2_city_plan"
     if any(name in normalized for name in ["un-habitat", "unep", "undrr", "world bank", "wri"]):

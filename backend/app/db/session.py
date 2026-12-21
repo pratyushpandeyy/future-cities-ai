@@ -11,7 +11,16 @@ class Base(DeclarativeBase):
 
 
 try:
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True) if DATABASE_URL else None
+    _connect_args = (
+        {"connect_timeout": 2}
+        if DATABASE_URL and DATABASE_URL.startswith("postgresql")
+        else {}
+    )
+    engine = (
+        create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=_connect_args)
+        if DATABASE_URL
+        else None
+    )
 except ImportError:
     engine = None
 

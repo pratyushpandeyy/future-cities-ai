@@ -1,4 +1,5 @@
 from pathlib import Path
+import time
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -276,8 +277,17 @@ def sync_builtin_datasets() -> int:
     return synced
 
 
+_DB_UNREACHABLE_COOLDOWN_SECONDS = 30.0
+_db_retry_after_monotonic: float = 0.0
+
+
 def load_database_datasets() -> list[ClimateDatasetRecord]:
+    global _db_retry_after_monotonic
     if not is_database_configured() or SessionLocal is None:
+        return []
+
+    now = time.monotonic()
+    if now < _db_retry_after_monotonic:
         return []
 
     try:
@@ -287,9 +297,10 @@ def load_database_datasets() -> list[ClimateDatasetRecord]:
                 .order_by(ClimateDataset.category, ClimateDataset.name)
                 .all()
             )
-
+            _db_retry_after_monotonic = 0.0
             return [dataset_to_record(dataset) for dataset in datasets]
     except SQLAlchemyError:
+        _db_retry_after_monotonic = time.monotonic() + _DB_UNREACHABLE_COOLDOWN_SECONDS
         return []
 
 

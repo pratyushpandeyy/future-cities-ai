@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from app.models.schemas import AdvisorQueryRequest
 from app.services.advisor_engine import answer_advisor_query
@@ -11,8 +12,32 @@ class UrbanAdvisorIntegrationTests(unittest.TestCase):
     def setUp(self):
         clear_urban_intelligence_cache()
         clear_urban_vulnerability_cache()
+        self._db_reg_patch = patch(
+            "app.services.dataset_registry.is_database_configured",
+            return_value=False,
+        )
+        self._db_bnd_patch = patch(
+            "app.services.boundaries.is_database_configured",
+            return_value=False,
+        )
+        self._llm_patch = patch(
+            "app.services.ai_explanation.is_llm_configured",
+            return_value=False,
+        )
+        self._live_env_patch = patch(
+            "app.services.advisor_evidence._run_live_env_sync",
+            side_effect=RuntimeError("offline unit test"),
+        )
+        self._db_reg_patch.start()
+        self._db_bnd_patch.start()
+        self._llm_patch.start()
+        self._live_env_patch.start()
 
     def tearDown(self):
+        self._live_env_patch.stop()
+        self._llm_patch.stop()
+        self._db_bnd_patch.stop()
+        self._db_reg_patch.stop()
         clear_urban_intelligence_cache()
         clear_urban_vulnerability_cache()
 

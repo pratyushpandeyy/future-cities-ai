@@ -93,7 +93,11 @@
       "year": 2025,
       "url": "https://www.worldclim.org/data/cmip6/cmip6climate.html"
     },
-    "tags": ["cmip6", "downscaling", "raster", "uncertainty", "climate data"]
+    "tags": ["cmip6", "downscaling", "raster", "uncertainty", "climate data"],
+    "metadata": {
+      "geography": "global",
+      "evidence_type": "methodology_note"
+    }
   },
   {
     "chunk_id": "intra-city-variation-001",
@@ -165,7 +169,11 @@
       "year": 2024,
       "url": "https://climate.nasa.gov/evidence/"
     },
-    "tags": ["temperature", "warming", "heat", "global", "climate data"]
+    "tags": ["temperature", "warming", "heat", "global", "climate data"],
+    "metadata": {
+      "geography": "global",
+      "evidence_type": "scientific_literature"
+    }
   },
   {
     "chunk_id": "copernicus-era5-urban-screening-001",
@@ -249,6 +257,154 @@
       "year": 2024,
       "url": "https://www.ksndmc.org/"
     },
-    "tags": ["bengaluru", "bangalore", "precipitation", "heat", "outdoor comfort", "nighttime", "locality"]
+    "tags": ["bengaluru", "bangalore", "precipitation", "heat", "outdoor comfort", "nighttime", "locality"],
+    "metadata": {
+      "geography": "india",
+      "evidence_type": "policy_plan"
+    }
+  },
+  {
+    "chunk_id": "usgs-landsat-lst-vs-air-temp-001",
+    "title": "Landsat Daytime Land Surface Temperature Versus 2m Air Temperature And Thermal Comfort",
+    "text": "Landsat 8 and 9 Collection 2 Level-2 Surface Temperature (ST_B10) is derived from ~100m native Thermal Infrared Sensor (TIRS) measurements resampled to 30m at ~10:30 AM local solar time. It measures radiometric skin temperature of roofs, pavements, bare soil, and canopy tops—not 2-metre canopy-layer air temperature, Wet-Bulb temperature, or Universal Thermal Climate Index (UTCI). Daytime surface temperatures on impervious roofs and asphalt frequently exceed 2m air temperature by 10-25C, so elevated daytime LST cannot be interpreted directly as air temperature or human thermal comfort.",
+    "source": {
+      "title": "USGS Landsat Collection 2 Level-2 Surface Temperature Science Product Guide",
+      "publisher": "USGS",
+      "year": 2024,
+      "url": "https://www.usgs.gov/landsat-missions/landsat-collection-2-surface-temperature"
+    },
+    "tags": ["lst", "surface temperature", "air temperature", "utci", "landsat", "thermal comfort", "heat"],
+    "metadata": {
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "surface_temperature",
+      "evidence_type": "scientific_literature"
+    }
+  },
+  {
+    "chunk_id": "delta-lst-scene-relative-interpretation-001",
+    "title": "Interpreting Scene-Relative Daytime Delta-LST Anomalies",
+    "text": "A scene-relative daytime surface-temperature anomaly (Delta-LST) compares a cell's daytime Landsat surface temperature against the city-wide terrestrial median for the same satellite overpass (excluding water-heavy cells). A negative Delta-LST value (for example -2.0C) means the cell's daytime surface is cooler than the Bengaluru terrestrial scene median—not that it is cool in absolute terms or below freezing. A positive Delta-LST indicates a relatively warmer daytime surface associated with lower canopy or higher impervious cover, and reflects a static structural baseline rather than future climate projections.",
+    "source": {
+      "title": "Urban Surface Temperature Anomaly Methodology (Landsat C2 L2 Reference)",
+      "publisher": "USGS",
+      "year": 2024,
+      "url": "https://www.usgs.gov/landsat-missions/landsat-collection-2-surface-temperature"
+    },
+    "tags": ["delta_lst", "lst", "anomaly", "negative", "terrestrial median", "surface temperature", "bengaluru", "heat"],
+    "metadata": {
+      "geography": "india",
+      "hazard_type": "heat",
+      "climate_variable": "surface_temperature",
+      "evidence_type": "methodology_note"
+    }
+  },
+  {
+    "chunk_id": "urban-energy-balance-albedo-cool-roofs-001",
+    "title": "Urban Surface Energy Balance, Albedo, And Cool Roof Interventions",
+    "text": "Daytime urban surface warming is driven by the urban surface energy balance: low solar reflectance (albedo) of dark roofs and asphalt increases net shortwave absorption, while high thermal mass stores heat and limited moisture reduces latent heat flux. Cool roofs and reflective coatings increase surface albedo and can reduce roof surface temperatures and building cooling loads, particularly on uninsulated top floors. However, actual pedestrian-level air-temperature and indoor cooling gains depend on roof insulation, building height, street-canyon geometry, and local ventilation, and cannot be numerically quantified from 2D satellite land-cover correlations alone.",
+    "source": {
+      "title": "Reducing Urban Heat Islands: Compendium of Strategies — Cool Roofs and Surface Energy Balance",
+      "publisher": "US EPA",
+      "year": 2023,
+      "url": "https://www.epa.gov/heatislands/using-cool-roofs-reduce-heat-islands"
+    },
+    "tags": ["cool roofs", "albedo", "surface energy balance", "reflective surfaces", "adaptation", "heat", "urban"],
+    "metadata": {
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "surface_temperature",
+      "evidence_type": "scientific_literature"
+    }
+  },
+  {
+    "chunk_id": "tree-canopy-shade-evapotranspiration-001",
+    "title": "Urban Tree Canopy, Shade, Evapotranspiration, And Air Temperature Limits",
+    "text": "Urban tree canopy lowers daytime surface temperature and human radiant heat load (Mean Radiant Temperature, MRT) primarily through direct shading and secondarily through evapotranspiration. However, higher tree cover does not automatically produce an equally large drop in 2m air temperature across an entire neighbourhood, because air-temperature cooling is smaller, wind-mixed, and sensitive to canopy continuity, species water availability, and urban street geometry. Tree canopy also behaves differently from low grassland or dry cropland, which provide minimal pedestrian shade.",
+    "source": {
+      "title": "Urban Greening to Cool Towns and Cities: A Systematic Review of the Empirical Evidence",
+      "publisher": "Landscape and Urban Planning (Bowler et al.)",
+      "year": 2010,
+      "url": "https://doi.org/10.1016/j.landurbplan.2010.05.006"
+    },
+    "tags": ["tree cover", "canopy", "shade", "evapotranspiration", "air temperature", "mrt", "utci", "adaptation", "heat"],
+    "metadata": {
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "vegetation",
+      "evidence_type": "scientific_literature"
+    }
+  },
+  {
+    "chunk_id": "blue-green-permeable-surfaces-001",
+    "title": "Blue-Green Infrastructure And Permeable Surfaces In Urban Adaptation",
+    "text": "Permeable pavements, vegetated bioswales, urban wetlands, and connected blue-green corridors reduce impervious runoff and can support localized evaporative cooling when soil moisture is present. Urban water bodies often show cool daytime surface temperatures in satellite imagery, but large water bodies can release stored heat at night and humidify adjacent air. Quantifying flood reduction or microclimate cooling from blue-green retrofits requires local hydrological drainage and microclimate modelling rather than static land-cover proxies.",
+    "source": {
+      "title": "Nature-Based Solutions for Urban Climate Resilience",
+      "publisher": "UNEP",
+      "year": 2022,
+      "url": "https://www.unep.org/topics/nature-based-solutions"
+    },
+    "tags": ["blue-green", "permeable surfaces", "wetlands", "drainage", "adaptation", "evapotranspiration", "flood", "heat"],
+    "metadata": {
+      "geography": "global",
+      "hazard_type": "multi_hazard",
+      "climate_variable": "multi_variable",
+      "evidence_type": "scientific_literature"
+    }
+  },
+  {
+    "chunk_id": "causal-inference-shap-limitations-001",
+    "title": "Observational Correlation, SHAP Feature Importance, And Causal Inference Limitations",
+    "text": "SHAP values and machine-learning feature importances measure how a predictive model allocates variation in predicted Delta-LST across correlated observational inputs such as tree cover, built-up fraction, terrain, or population density. They explain model associations, NOT causal intervention effects. Because urban variables co-vary with unmeasured confounders (building height, roof materials, traffic, irrigation, and ventilation), SHAP cannot prove that planting a given percentage of trees or installing cool roofs will reduce temperature by a specific number of degrees; estimating intervention effectiveness requires causal inference, experimental trials, or validated physical microclimate simulations.",
+    "source": {
+      "title": "A Unified Approach to Interpreting Model Predictions (SHAP) and Observational Causal Limits",
+      "publisher": "NeurIPS / Scientific ML Methodology",
+      "year": 2017,
+      "url": "https://arxiv.org/abs/1705.07874"
+    },
+    "tags": ["shap", "feature importance", "causality", "causal inference", "correlation", "intervention", "ml", "methodology"],
+    "metadata": {
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "surface_temperature",
+      "evidence_type": "methodology_note"
+    }
+  },
+  {
+    "chunk_id": "cmip6-ssp-ensemble-uncertainty-001",
+    "title": "CMIP6 SSP Scenario Interpretation And Multi-GCM Ensemble Uncertainty",
+    "text": "IPCC CMIP6 Shared Socioeconomic Pathways—SSP1-2.6 (low emissions), SSP2-4.5 (intermediate), SSP3-7.0 (high), and SSP5-8.5 (very high emissions)—represent plausible future emissions scenarios, not deterministic weather forecasts. Downscaled WorldClim v2.1 projections provide 20-year regional monthly climatologies (~4.5 km native resolution at Bengaluru's latitude), so joining them to H3 r8 cells does not create independent 800m climate projections. Because individual Global Climate Models (GCMs) differ in climate sensitivity and monsoon representation, ensemble medians should always be interpreted alongside inter-model min-max spread, noting when a 3-GCM subset is used instead of the full CMIP6 ensemble.",
+    "source": {
+      "title": "IPCC AR6 WGI: Future Global Climate — Scenario-Based Projections and Near-Term Information",
+      "publisher": "IPCC",
+      "year": 2021,
+      "url": "https://www.ipcc.ch/report/ar6/wg1/chapter/chapter-4/"
+    },
+    "tags": ["cmip6", "ssp126", "ssp245", "ssp370", "ssp585", "gcm", "ensemble", "uncertainty", "scenarios", "projections"],
+    "metadata": {
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "evidence_type": "scientific_literature"
+    }
+  },
+  {
+    "chunk_id": "population-density-vs-heat-exposure-001",
+    "title": "Distinguishing Population Density From Heat Exposure And Human Vulnerability",
+    "text": "Under the IPCC AR6 risk framework, climate risk arises from the interaction of Hazard, Exposure, and Vulnerability. Baseline population density (such as WorldPop 2020) indicates where residents live and can act as a correlated urban-intensity predictor in a surface-temperature model, but higher population density alone does not establish higher heat vulnerability or health impact. Actual human heat exposure and vulnerability depend on housing thermal quality, indoor cooling access, age and pre-existing health conditions, outdoor occupational exposure, and local adaptive capacity.",
+    "source": {
+      "title": "IPCC AR6 WGII: Point of Departure and Key Concepts (Risk, Exposure, and Vulnerability)",
+      "publisher": "IPCC",
+      "year": 2022,
+      "url": "https://www.ipcc.ch/report/ar6/wg2/chapter/chapter-1/"
+    },
+    "tags": ["population density", "exposure", "vulnerability", "worldpop", "health", "heat", "risk", "ipcc"],
+    "metadata": {
+      "geography": "global",
+      "hazard_type": "heat",
+      "climate_variable": "temperature",
+      "evidence_type": "scientific_literature"
+    }
   }
 ]

@@ -6,6 +6,7 @@ from app.models.schemas import KnowledgeChunk, RAGQueryRequest
 
 TRUSTED_PUBLISHER_WEIGHTS = {
     "ipcc": 0.13,
+    "usgs": 0.12,
     "nasa": 0.11,
     "national aeronautics and space administration": 0.11,
     "who": 0.1,
@@ -13,16 +14,24 @@ TRUSTED_PUBLISHER_WEIGHTS = {
     "copernicus": 0.1,
     "noaa": 0.1,
     "national oceanic and atmospheric administration": 0.1,
+    "us epa": 0.1,
+    "landscape and urban planning": 0.1,
+    "lancet": 0.1,
     "city climate plans": 0.08,
     "c40 cities": 0.07,
     "worldclim": 0.07,
+    "unep": 0.07,
+    "un-habitat": 0.07,
+    "neurips": 0.08,
 }
 
 CREDIBILITY_TIER_WEIGHTS = {
     "tier_1_scientific_assessment": 0.12,
+    "tier_1_peer_reviewed": 0.11,
     "tier_1_public_health": 0.11,
     "tier_1_scientific_agency": 0.11,
     "tier_1_climate_service": 0.1,
+    "tier_2_institutional_guidance": 0.08,
     "tier_2_city_plan": 0.08,
     "curated_seed": 0.06,
     "high": 0.06,
@@ -155,8 +164,26 @@ def tokenize(text: str) -> set[str]:
         expanded.update({"flood", "rainfall", "precipitation", "drainage"})
     if "relocate" in tokens or "relocation" in tokens or "instead" in tokens:
         expanded.update({"relocation", "tradeoffs", "migration", "habitability"})
-    if "green" in tokens or "vegetation" in tokens:
-        expanded.update({"green", "vegetation", "resilience"})
+    if "green" in tokens or "vegetation" in tokens or "canopy" in tokens or "tree" in tokens:
+        expanded.update({"green", "vegetation", "canopy", "tree", "shade", "evapotranspiration", "resilience"})
+    if "lst" in tokens or "delta_lst" in tokens or "surface" in tokens or "landsat" in tokens:
+        expanded.update({"lst", "delta_lst", "surface", "temperature", "landsat", "anomaly", "terrestrial"})
+    if "albedo" in tokens or "roof" in tokens or "roofs" in tokens or "cool" in tokens:
+        expanded.update({"albedo", "cool", "roofs", "reflective", "surface", "energy", "balance"})
+    if "utci" in tokens or "comfort" in tokens or "wet" in tokens:
+        expanded.update({"utci", "comfort", "mrt", "air", "temperature", "humidity"})
+    if "uhi" in tokens or "island" in tokens or "islands" in tokens:
+        expanded.update({"urban", "heat", "island", "surface", "canopy", "retention"})
+    if "aqi" in tokens or "pm2" in tokens or "pm2.5" in tokens or "pm25" in tokens:
+        expanded.update({"air", "quality", "pollution", "ozone", "respiratory", "health"})
+    if any(t in tokens for t in ("ssp", "ssp126", "ssp245", "ssp370", "ssp585", "cmip6", "gcm", "ensemble")):
+        expanded.update({"cmip6", "ssp126", "ssp245", "ssp370", "ssp585", "gcm", "ensemble", "uncertainty", "scenarios"})
+    if "shap" in tokens or "causal" in tokens or "causality" in tokens or "intervention" in tokens:
+        expanded.update({"shap", "feature", "importance", "causal", "causality", "correlation", "intervention"})
+    if "population" in tokens or "density" in tokens or "worldpop" in tokens:
+        expanded.update({"population", "density", "exposure", "vulnerability", "worldpop"})
+    if "permeable" in tokens or "blue-green" in tokens or "sponge" in tokens:
+        expanded.update({"permeable", "blue-green", "drainage", "wetlands", "adaptation"})
 
     return expanded
 
