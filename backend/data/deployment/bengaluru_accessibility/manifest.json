@@ -1,0 +1,192 @@
+{
+  "schema_version": "bengaluru_accessibility_v1",
+  "generated_at_utc": "2026-12-21T17:08:21.330347+00:00",
+  "city": "bengaluru",
+  "h3_resolution": 8,
+  "expected_cell_count": 4752,
+  "actual_cell_count": 4752,
+  "distance_method": "walking_network_shortest_path",
+  "asset": {
+    "filename": "bengaluru_accessibility_r8_v1.parquet",
+    "sha256": "75dba073d5aae84260ece444901017fec8efb43bac40f4621181a9cf50ec9d79",
+    "size_bytes": 228713,
+    "columns": [
+      "h3_cell_id",
+      "network_accessibility_score",
+      "network_connectivity_score",
+      "nearest_park_walk_m",
+      "nearest_hospital_walk_m",
+      "cell_snap_distance_m",
+      "park_snap_distance_m",
+      "hospital_snap_distance_m",
+      "walk_node_count",
+      "walk_edge_length_m",
+      "park_available",
+      "hospital_available",
+      "status",
+      "score_completeness"
+    ]
+  },
+  "methodology": {
+    "version": "bengaluru_accessibility_v1",
+    "snap_threshold_m": 500.0,
+    "park_walk_cap_m": 2000.0,
+    "hospital_walk_cap_m": 5000.0,
+    "weights": {
+      "network_connectivity": 0.45,
+      "hospital_walk_proximity": 0.35,
+      "park_walk_proximity": 0.2
+    },
+    "connectivity_formula": "clamp(40*clamp(walk_km_per_km2/25) + 35*clamp(intersections_per_km2/150) + 25*clamp(avg_degree/4) - 15*clamp(dead_end_ratio), 0, 100); None if walk_node_count==0",
+    "accessibility_formula": "100 * weighted_mean over available {0.45*connectivity/100, 0.35*(1-clamp(nearest_hospital_walk_m/5000)), 0.20*(1-clamp(nearest_park_walk_m/2000))}; None if unmapped or disconnected",
+    "directed_routing": "Multi-source Dijkstra on reversed directed walking graph from snapped destination access points, computing exact travel distance FROM each cell TO nearest destination."
+  },
+  "walking_network_provenance": {
+    "source": "OpenStreetMap (Stage 5B walkable roads + quadrant-harvested pedestrian ways)",
+    "license": "ODbL",
+    "unique_ways_included": 242649,
+    "ways_excluded_non_pedestrian_or_private": 48412,
+    "oneway_foot_ways": 0,
+    "ways_by_highway": {
+      "primary": 3593,
+      "tertiary": 9271,
+      "secondary": 3972,
+      "primary_link": 498,
+      "residential": 176849,
+      "service": 17198,
+      "living_street": 2705,
+      "unclassified": 4519,
+      "road": 29,
+      "tertiary_link": 194,
+      "secondary_link": 229,
+      "pedestrian": 228,
+      "track": 6630,
+      "footway": 13792,
+      "steps": 1152,
+      "path": 1744,
+      "cycleway": 46
+    },
+    "graph_node_count": 1097358,
+    "graph_directed_edge_count": 2399640,
+    "osm_timestamps": [
+      "2026-05-31T22:37:44Z",
+      "2026-12-18T14:13:08Z",
+      "2026-12-18T14:15:09Z",
+      "2026-12-18T14:16:08Z",
+      "2026-12-18T14:24:20Z",
+      "2026-12-21T16:52:06Z",
+      "2026-12-21T16:55:14Z",
+      "2026-12-21T16:56:18Z"
+    ]
+  },
+  "destination_provenance": {
+    "source": "OpenStreetMap via Overpass API",
+    "license": "ODbL",
+    "park_tags": [
+      "garden",
+      "nature_reserve",
+      "park",
+      "playground",
+      "recreation_ground"
+    ],
+    "excluded_park_tags": [
+      "landuse=grass",
+      "access=private",
+      "access=no"
+    ],
+    "healthcare_tags": [
+      "clinic",
+      "hospital"
+    ],
+    "parks_total": 3613,
+    "parks_by_subtype": {
+      "playground": 395,
+      "park": 1996,
+      "recreation_ground": 532,
+      "garden": 688,
+      "nature_reserve": 2
+    },
+    "healthcare_total": 2328,
+    "healthcare_by_subtype": {
+      "hospital": 1246,
+      "clinic": 1082
+    },
+    "excluded_private_or_grass": 738,
+    "invalid_geometry_skipped": 0,
+    "access_point_methods": {
+      "explicit_entrance": 311,
+      "polygon_perimeter_sample": 5465,
+      "geometric_centroid": 4953
+    },
+    "total_access_points": 10729,
+    "osm_timestamps": [
+      "2026-12-21T16:57:21Z",
+      "2026-12-21T16:58:21Z",
+      "2026-12-21T16:59:21Z",
+      "2026-12-21T17:04:27Z"
+    ]
+  },
+  "coverage_diagnostics": {
+    "snap_threshold_m": 500.0,
+    "snapped_park_nodes": 6455,
+    "snapped_hospital_nodes": 2219,
+    "unsnapped_park_access_points": 22,
+    "unsnapped_hospital_access_points": 0,
+    "status_counts": {
+      "ok": 4507,
+      "unmapped_network": 110,
+      "disconnected": 135
+    },
+    "valid_accessibility_cells": 4507,
+    "valid_connectivity_cells": 4637,
+    "valid_park_walk_cells": 4505,
+    "valid_hospital_walk_cells": 4482,
+    "score_completeness_counts": {
+      "complete": 4473,
+      "partial": 34,
+      "unavailable": 245
+    }
+  },
+  "limitations": [
+    "OpenStreetMap coverage of informal footpaths, small parks, and private vs. public healthcare facilities is uneven across Bengaluru.",
+    "Walking-network proximity does not measure healthcare affordability, bed capacity, emergency readiness, or park quality/safety.",
+    "Represents a single 2026 OSM snapshot rather than historical 2021-2025 conditions.",
+    "Cells whose centroid cannot snap within 500 m of the mapped walking graph are marked unmapped_network (unavailable), never zero."
+  ],
+  "geographic_provenance": {
+    "extraction_bbox": {
+      "south_lat": 12.68,
+      "north_lat": 13.31,
+      "west_lon": 77.22,
+      "east_lon": 77.93
+    },
+    "extraction_quadrants": {
+      "sw": {
+        "south_lat": 12.68,
+        "west_lon": 77.22,
+        "north_lat": 12.99,
+        "east_lon": 77.58
+      },
+      "se": {
+        "south_lat": 12.68,
+        "west_lon": 77.56,
+        "north_lat": 12.99,
+        "east_lon": 77.93
+      },
+      "nw": {
+        "south_lat": 12.97,
+        "west_lon": 77.22,
+        "north_lat": 13.31,
+        "east_lon": 77.58
+      },
+      "ne": {
+        "south_lat": 12.97,
+        "west_lon": 77.56,
+        "north_lat": 13.31,
+        "east_lon": 77.93
+      }
+    },
+    "canonical_boundary_reference": "bangalore_urban.geojson",
+    "coverage_distinction": "Overpass extraction bounds form a buffered rectangular envelope (lat 12.68\u201313.31, lon 77.22\u201377.93) around Bengaluru Urban so boundary-crossing walking ways and destinations are captured; final analytical outputs cover strictly the 4,752 canonical H3 r8 cells within bangalore_urban.geojson."
+  }
+}
