@@ -40,6 +40,13 @@ import type {
   WarmingPathway,
 } from "@/lib/api/mockClient";
 import type { LocalUrbanCellData } from "@/lib/localCellSimulation";
+import {
+  isLstCellAvailable,
+  type LiveEnvironmentCurrentResponse,
+  type UrbanLstCellPrediction,
+  type UrbanLstModelsMetadataResponse,
+  type UrbanLstPredictionResponse,
+} from "@/lib/api";
 
 interface ComparisonMetrics {
   heatIncrease: number;
@@ -106,6 +113,13 @@ interface IntelligencePanelProps {
   warmingPathway: WarmingPathway;
   timelineSnapshot: ClimateTimelineSnapshot | null;
   timelineData: ClimateTimelineResult | null;
+  liveEnvironment?: LiveEnvironmentCurrentResponse | null;
+  liveEnvironmentLoading?: boolean;
+  liveEnvironmentError?: string | null;
+  urbanLstResponse?: UrbanLstPredictionResponse | null;
+  urbanLstModelsMetadata?: UrbanLstModelsMetadataResponse | null;
+  selectedUrbanLstCell?: UrbanLstCellPrediction | null;
+  urbanLstError?: string | null;
 }
 
 export type PanelTab =
@@ -350,6 +364,13 @@ export default function IntelligencePanel({
   warmingPathway,
   timelineSnapshot,
   timelineData,
+  liveEnvironment = null,
+  liveEnvironmentLoading = false,
+  liveEnvironmentError = null,
+  urbanLstResponse = null,
+  urbanLstModelsMetadata = null,
+  selectedUrbanLstCell = null,
+  urbanLstError = null,
 }: IntelligencePanelProps) {
   const [recommendationPreferences, setRecommendationPreferences] =
     useState<RecommendationPreferences>({
@@ -494,6 +515,156 @@ export default function IntelligencePanel({
                   />
                 ))}
               </div>
+
+              {/* Live Weather & Air Quality (Real Backend Open-Meteo Service) */}
+              <div className="rounded-lg border border-sky-200/20 bg-sky-500/[0.06] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium uppercase tracking-[0.22em] text-sky-100/75">
+                    Live Weather & Air Quality
+                  </p>
+                  <span className="rounded-full border border-sky-200/25 bg-black/30 px-2 py-0.5 text-[10px] font-medium uppercase text-sky-100">
+                    {liveEnvironmentLoading
+                      ? "Loading..."
+                      : liveEnvironmentError
+                        ? "Error"
+                        : liveEnvironment?.freshness.overall_status ?? "Unavailable"}
+                  </span>
+                </div>
+                {liveEnvironmentError ? (
+                  <p className="mt-2 text-xs text-rose-200/90">
+                    Live environmental backend error: {liveEnvironmentError}
+                  </p>
+                ) : liveEnvironment ? (
+                  <div className="mt-3 space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <DataRow
+                        label="2m Air Temp"
+                        value={
+                          liveEnvironment.weather.temperature_2m_c !== null
+                            ? `${liveEnvironment.weather.temperature_2m_c.toFixed(1)} °C`
+                            : "Unavailable"
+                        }
+                      />
+                      <DataRow
+                        label="Feels Like"
+                        value={
+                          liveEnvironment.weather.apparent_temperature_c !== null
+                            ? `${liveEnvironment.weather.apparent_temperature_c.toFixed(1)} °C`
+                            : "Unavailable"
+                        }
+                      />
+                      <DataRow
+                        label="US AQI"
+                        value={
+                          liveEnvironment.air_quality.us_aqi !== null
+                            ? Math.round(liveEnvironment.air_quality.us_aqi)
+                            : "Unavailable"
+                        }
+                      />
+                      <DataRow
+                        label="EU AQI"
+                        value={
+                          liveEnvironment.air_quality.european_aqi !== null
+                            ? Math.round(liveEnvironment.air_quality.european_aqi)
+                            : "Unavailable"
+                        }
+                      />
+                      <DataRow
+                        label="PM2.5"
+                        value={
+                          liveEnvironment.air_quality.pm2_5_ug_m3 !== null
+                            ? `${liveEnvironment.air_quality.pm2_5_ug_m3.toFixed(1)} µg/m³`
+                            : "Unavailable"
+                        }
+                      />
+                      <DataRow
+                        label="Humidity"
+                        value={
+                          liveEnvironment.weather.relative_humidity_pct !== null
+                            ? `${Math.round(liveEnvironment.weather.relative_humidity_pct)}%`
+                            : "Unavailable"
+                        }
+                      />
+                    </div>
+                    <p className="text-[11px] leading-4 text-white/50">
+                      Source: {liveEnvironment.weather.provider} &{" "}
+                      {liveEnvironment.air_quality.provider}
+                      {liveEnvironment.weather.observation_time_utc
+                        ? ` • Observed ${liveEnvironment.weather.observation_time_utc}`
+                        : ""}
+                      {` • Retrieved ${liveEnvironment.freshness.retrieved_at_utc}`}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-white/50">
+                    Current weather and air quality readings are unavailable.
+                  </p>
+                )}
+              </div>
+
+              {/* Frozen Bengaluru LST Surface Temperature Model (Track B) */}
+              {(urbanLstResponse || urbanLstModelsMetadata || urbanLstError) ? (
+                <div className="rounded-lg border border-orange-200/20 bg-orange-500/[0.06] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium uppercase tracking-[0.22em] text-orange-100/80">
+                      Bengaluru Surface ΔLST Model
+                    </p>
+                    <span className="rounded-full border border-orange-200/25 bg-black/30 px-2 py-0.5 text-[10px] font-medium text-orange-100">
+                      {urbanLstError
+                        ? "Unavailable"
+                        : urbanLstResponse?.model_version ??
+                          urbanLstModelsMetadata?.tracks.find(
+                            (t) => t.model_track === "track_b_static_v1",
+                          )?.model_version ??
+                          "Track B"}
+                    </span>
+                  </div>
+                  {urbanLstError ? (
+                    <p className="mt-2 text-xs text-rose-200/90">
+                      LST model service error: {urbanLstError}
+                    </p>
+                  ) : (
+                    <div className="mt-3 space-y-2">
+                      {selectedUrbanLstCell ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          <DataRow
+                            label="Cell ΔLST"
+                            value={
+                              isLstCellAvailable(selectedUrbanLstCell)
+                                ? `${(selectedUrbanLstCell.predicted_delta_lst_c ?? 0) >= 0 ? "+" : ""}${selectedUrbanLstCell.predicted_delta_lst_c!.toFixed(2)} °C`
+                                : "Unavailable"
+                            }
+                          />
+                          <DataRow
+                            label="Status"
+                            value={selectedUrbanLstCell.status}
+                          />
+                        </div>
+                      ) : urbanLstResponse ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          <DataRow
+                            label="Valid H3 r8"
+                            value={urbanLstResponse.valid_predictions}
+                          />
+                          <DataRow
+                            label="Unavailable"
+                            value={urbanLstResponse.unavailable_cells}
+                          />
+                        </div>
+                      ) : urbanLstModelsMetadata ? (
+                        <DataRow
+                          label="Eligible H3 r8"
+                          value={urbanLstModelsMetadata.eligible_terrestrial_cells}
+                        />
+                      ) : null}
+                      <p className="text-[11px] leading-4 text-orange-100/65">
+                        Daytime Landsat surface temperature anomaly (~10:30 AM local solar time,
+                        ~100m native TIRS). Distinct from 2m air temperature and UTCI.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : null}
               <div className="rounded-lg border border-cyan-100/15 bg-cyan-100/[0.045] p-4">
                 <p className="text-xs font-medium uppercase tracking-[0.24em] text-cyan-100/60">
                   Selected scenario
