@@ -1,0 +1,285 @@
+{
+  "schema_version": "bengaluru_gba_wards_v1",
+  "generated_at_utc": "2026-12-23T11:17:26.089605+00:00",
+  "city": "bengaluru",
+  "administrative_framework": "Greater Bengaluru Authority (GBA) — 5 City Corporations, 369 Final Wards",
+  "h3_resolution": 8,
+  "projection_crs_for_areas": "EPSG:32643",
+  "display_geojson_crs": "EPSG:4326",
+  "display_simplify_tolerance_deg": 8e-05,
+  "crosswalk_uses_unsimplified_geometries": true,
+  "source_provenance": {
+    "government_authority": "Government of Karnataka, Urban Development Department (UDD) — Greater Bengaluru Authority (GBA)",
+    "gazette_notifications": [
+      {
+        "event": "Final GBA 369-ward delimitation across 5 city corporations",
+        "date": "2025-11-19",
+        "notes": "Replaces erstwhile BBMP structure (198 / 2023 225-ward) and supersedes 368-ward draft by adding 1 ward in Bengaluru West."
+      },
+      {
+        "event": "Ward name modifications and minor localized boundary refinements",
+        "date": "2025-12-01",
+        "notes": "Includes renamings such as Anandapura (formerly T.C. Palya), Basavanapura (formerly Medahalli), and Raja Kempegowda ward (formerly Yelahanka Old Town)."
+      }
+    ],
+    "upstream_civic_portal_url": "https://data.opencity.in/dataset/gba-wards-delimitation-2025",
+    "upstream_civic_distributor": "OpenCity / Oorvani Foundation (mirror of official government GIS release)",
+    "download_mirror_url": "https://data.bharatlas.com/admin/wards-bengaluru-gba/wards_bengaluru_gba.a181f1d8.geojson",
+    "mirror_catalog_fetched_at_utc": "2026-05-26T14:44:38+00:00",
+    "local_download_timestamp_utc": "2026-12-23T11:10:00+00:00",
+    "expected_raw_sha256": "53733db2674e9e1283dcc57172945b3b1963d2c25d84e57f571e49d3880af11e",
+    "licensing_and_attribution": {
+      "mirror_declared_tag": "CC0-1.0 (declared on BharAtlas catalog only)",
+      "verified_license_status": "unverified_public_government_notification",
+      "caveat": "Do NOT assume CC0-1.0 applies to upstream OpenCity or Government of Karnataka files solely from the BharAtlas aggregator tag. Retain explicit attribution to Government of Karnataka UDD / GBA Final Delimitation Gazette (Nov 19 / Dec 1, 2025) and OpenCity / Oorvani Foundation.",
+      "required_attribution": "Administrative boundaries: Greater Bengaluru Authority (GBA) 369-ward final delimitation (Government of Karnataka UDD Gazette, Nov/Dec 2025), via OpenCity / Oorvani Foundation and BharAtlas."
+    },
+    "raw_input_filename": "wards_bengaluru_gba_raw.geojson",
+    "raw_input_bytes": 4623478,
+    "raw_input_sha256": "53733db2674e9e1283dcc57172945b3b1963d2c25d84e57f571e49d3880af11e",
+    "raw_sha256_matches_stage6a1": true
+  },
+  "assets": {
+    "wards_geojson": {
+      "filename": "bengaluru_gba_369_wards_v1.geojson",
+      "size_bytes": 629726,
+      "sha256": "186d73508d7c0289220f4b549a2f02d3ec02dee78361134aaf5360075e917990",
+      "feature_count": 369
+    },
+    "corporations_geojson": {
+      "filename": "bengaluru_gba_5_corporations_v1.geojson",
+      "size_bytes": 118663,
+      "sha256": "ad8194c6813cf9465dc0eb0a4bebc934953ee178e44a07a6ad6e4d1f07375707",
+      "feature_count": 5,
+      "derivation": "Dissolved directly from repaired 369 final ward geometries"
+    },
+    "h3_r8_crosswalk_parquet": {
+      "filename": "bengaluru_gba_wards_r8_crosswalk_v1.parquet",
+      "size_bytes": 101722,
+      "sha256": "e5484dcfed22e1fb8c7fc0fb0f24df4e810d148feb514320f71c195bf2fdc084",
+      "row_count": 2969,
+      "columns": [
+        "gba_ward_uid",
+        "corporation",
+        "h3_cell_id",
+        "overlap_area_km2",
+        "ward_area_weight",
+        "cell_area_fraction",
+        "is_boundary_cell"
+      ]
+    }
+  },
+  "geometry_validation": {
+    "total_wards": 369,
+    "total_corporations": 5,
+    "raw_invalid_geometry_count": 8,
+    "post_repair_invalid_geometry_count": 0,
+    "repaired_wards": [
+      {
+        "gba_ward_uid": "central_027",
+        "corporation": "Central",
+        "ward_no_in_corp": 27,
+        "ward_name": "Ambedkarnagar",
+        "raw_geom_type": "Polygon",
+        "repaired_geom_type": "MultiPolygon",
+        "invalid_reason": "Self-intersection[77.6058583875397 12.9497873653408]",
+        "area_before_km2": 0.391545,
+        "area_after_km2": 0.391545,
+        "area_delta_km2": 0.0
+      },
+      {
+        "gba_ward_uid": "south_007",
+        "corporation": "South",
+        "ward_no_in_corp": 7,
+        "ward_name": "Byrasandra",
+        "raw_geom_type": "Polygon",
+        "repaired_geom_type": "Polygon",
+        "invalid_reason": "Self-intersection[77.5796173153649 12.9330451533696]",
+        "area_before_km2": 1.143567,
+        "area_after_km2": 1.143567,
+        "area_delta_km2": 0.0
+      },
+      {
+        "gba_ward_uid": "south_020",
+        "corporation": "South",
+        "ward_no_in_corp": 20,
+        "ward_name": "Madiwala",
+        "raw_geom_type": "Polygon",
+        "repaired_geom_type": "Polygon",
+        "invalid_reason": "Ring Self-intersection[77.6227287492428 12.917299861772]",
+        "area_before_km2": 0.689409,
+        "area_after_km2": 0.689409,
+        "area_delta_km2": 0.0
+      },
+      {
+        "gba_ward_uid": "south_024",
+        "corporation": "South",
+        "ward_no_in_corp": 24,
+        "ward_name": "A Adugodi",
+        "raw_geom_type": "Polygon",
+        "repaired_geom_type": "Polygon",
+        "invalid_reason": "Self-intersection[77.6058583875397 12.9497873653408]",
+        "area_before_km2": 1.737676,
+        "area_after_km2": 1.737676,
+        "area_delta_km2": -0.0
+      },
+      {
+        "gba_ward_uid": "south_043",
+        "corporation": "South",
+        "ward_no_in_corp": 43,
+        "ward_name": "Bheereshwara Nagar",
+        "raw_geom_type": "Polygon",
+        "repaired_geom_type": "Polygon",
+        "invalid_reason": "Ring Self-intersection[77.5754586460418 12.8951469807313]",
+        "area_before_km2": 0.833012,
+        "area_after_km2": 0.833012,
+        "area_delta_km2": -0.0
+      },
+      {
+        "gba_ward_uid": "south_061",
+        "corporation": "South",
+        "ward_no_in_corp": 61,
+        "ward_name": "Kodi Chikkanahalli",
+        "raw_geom_type": "Polygon",
+        "repaired_geom_type": "Polygon",
+        "invalid_reason": "Self-intersection[77.6227287492428 12.917299861772]",
+        "area_before_km2": 1.128348,
+        "area_after_km2": 1.128348,
+        "area_delta_km2": 0.0
+      },
+      {
+        "gba_ward_uid": "west_020",
+        "corporation": "West",
+        "ward_no_in_corp": 20,
+        "ward_name": "Kengeri Kote ward",
+        "raw_geom_type": "Polygon",
+        "repaired_geom_type": "MultiPolygon",
+        "invalid_reason": "Self-intersection[77.4748652723178 12.8804159570117]",
+        "area_before_km2": 15.229123,
+        "area_after_km2": 15.229123,
+        "area_delta_km2": -0.0
+      },
+      {
+        "gba_ward_uid": "west_096",
+        "corporation": "West",
+        "ward_no_in_corp": 96,
+        "ward_name": "Kathriguppe",
+        "raw_geom_type": "Polygon",
+        "repaired_geom_type": "Polygon",
+        "invalid_reason": "Self-intersection[77.5544696399481 12.9235894816724]",
+        "area_before_km2": 1.008327,
+        "area_after_km2": 1.008327,
+        "area_delta_km2": 0.0
+      }
+    ],
+    "overlapping_ward_pairs_gt_1m2": 0,
+    "total_overlap_area_km2": 0.0,
+    "max_overlap_area_km2": 0.0,
+    "union_polygon_parts": 1,
+    "total_internal_gap_area_km2": 0.0,
+    "max_internal_gap_area_km2": 0.0,
+    "wgs84_bbox": [
+      77.45988,
+      12.83349,
+      77.78406,
+      13.14262
+    ],
+    "sum_ward_area_km2": 717.2096,
+    "union_area_km2": 717.2096
+  },
+  "corporation_statistics": {
+    "Central": {
+      "corporation": "Central",
+      "corporation_id": "1",
+      "corporation_kn": "ಕೇಂದ್ರ",
+      "ward_count": 63,
+      "area_km2": 77.8778,
+      "small_ward_count": 29,
+      "intersecting_h3_cell_count": 149,
+      "centroid_latitude": 12.9644,
+      "centroid_longitude": 77.603829
+    },
+    "East": {
+      "corporation": "East",
+      "corporation_id": "3",
+      "corporation_kn": "ಪೂರ್ವ",
+      "ward_count": 50,
+      "area_km2": 163.6777,
+      "small_ward_count": 2,
+      "intersecting_h3_cell_count": 272,
+      "centroid_latitude": 12.993631,
+      "centroid_longitude": 77.719543
+    },
+    "North": {
+      "corporation": "North",
+      "corporation_id": "2",
+      "corporation_kn": "ಉತ್ತರ",
+      "ward_count": 72,
+      "area_km2": 159.806,
+      "small_ward_count": 20,
+      "intersecting_h3_cell_count": 260,
+      "centroid_latitude": 13.064953,
+      "centroid_longitude": 77.565614
+    },
+    "South": {
+      "corporation": "South",
+      "corporation_id": "4",
+      "corporation_kn": "ದಕ್ಷಿಣ",
+      "ward_count": 72,
+      "area_km2": 152.2798,
+      "small_ward_count": 18,
+      "intersecting_h3_cell_count": 255,
+      "centroid_latitude": 12.892582,
+      "centroid_longitude": 77.546629
+    },
+    "West": {
+      "corporation": "West",
+      "corporation_id": "5",
+      "corporation_kn": "ಪಶ್ಚಿಮ",
+      "ward_count": 112,
+      "area_km2": 163.5682,
+      "small_ward_count": 55,
+      "intersecting_h3_cell_count": 271,
+      "centroid_latitude": 12.961471,
+      "centroid_longitude": 77.509916
+    }
+  },
+  "h3_coverage_statistics": {
+    "canonical_bengaluru_h3_r8_cells": 4752,
+    "cells_intersecting_gba": 1043,
+    "cells_fully_inside_gba": 864,
+    "cells_boundary_straddling_gba": 179,
+    "cells_outside_gba": 3709,
+    "cells_intersecting_multiple_wards": 834,
+    "wards_with_zero_intersecting_cells": 0,
+    "intersecting_cells_per_ward": {
+      "min": 1,
+      "median": 6.0,
+      "mean": 8.05,
+      "max": 43
+    }
+  },
+  "crosswalk_validation": {
+    "overlap_sliver_threshold_m2": 1.0,
+    "boundary_full_containment_threshold": 0.995,
+    "min_ward_weight_sum": 0.999999,
+    "max_ward_weight_sum": 1.0,
+    "min_cell_area_fraction": 4e-06,
+    "max_cell_area_fraction": 1.0,
+    "max_cell_total_fraction_sum": 1.0
+  },
+  "small_ward_diagnostics": {
+    "typical_h3_r8_area_km2": 0.737327598,
+    "small_ward_count": 124,
+    "small_ward_percentage": 33.6,
+    "ward_area_km2_distribution": {
+      "min": 0.1966,
+      "p10": 0.3993,
+      "median": 1.0955,
+      "mean": 1.9437,
+      "p90": 4.6842,
+      "max": 18.0663
+    },
+    "smoothing_caveat": "124 of 369 GBA wards (33.6%) are smaller than a typical H3 r8 cell (~0.737 km²). Area-weighted H3 r8 aggregation smooths intra-cell variation for these small core wards and does NOT create sub-H3-r8 resolution."
+  }
+}
