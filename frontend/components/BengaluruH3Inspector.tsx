@@ -12,6 +12,13 @@ import type {
   UrbanWeatherCellNowcast,
   UrbanWeatherResponse,
 } from "@/lib/api/mockClient";
+import {
+  indexLstPredictionsByH3,
+  isLstCellAvailable,
+  type LiveEnvironmentCurrentResponse,
+  type UrbanLstModelsMetadataResponse,
+  type UrbanLstPredictionResponse,
+} from "@/lib/api";
 
 export const H3_LAYER_META: Record<
   UrbanH3LayerKey,
@@ -24,6 +31,14 @@ export const H3_LAYER_META: Record<
     unit: string;
   }
 > = {
+  adaptation_priority: {
+    label: "Adaptation Priority Index (API)",
+    shortLabel: "Priority",
+    directionality: "vulnerability",
+    nativeResolution: "GBA 369-ward H3 r8 aggregate + ~4.5 km CMIP6",
+    sourceLabel: "GBA Adaptation Prioritisation Engine",
+    unit: "0–100 priority index",
+  },
   composite_heat_vulnerability: {
     label: "Composite Thermal Vulnerability",
     shortLabel: "Thermal Vulnerability",
@@ -31,6 +46,14 @@ export const H3_LAYER_META: Record<
     nativeResolution: "Multi-resolution join (10m–2.5 arc-min)",
     sourceLabel: "IPCC Hazard × Sensitivity × Adaptive Capacity",
     unit: "0–100 index",
+  },
+  predicted_lst_anomaly: {
+    label: "Predicted Surface Heat Anomaly (ΔLST Track B)",
+    shortLabel: "Predicted ΔLST (Track B)",
+    directionality: "vulnerability",
+    nativeResolution: "~100m Landsat TIRS (30m delivered) → H3 r8",
+    sourceLabel: "Frozen CatBoost Track B Static v1 (13 features)",
+    unit: "°C daytime ΔLST (not air temp)",
   },
   heat_sensitivity_proxy: {
     label: "Surface Heat Sensitivity Proxy",
@@ -101,6 +124,13 @@ interface BengaluruH3InspectorProps {
   vulnerabilityResponse: UrbanVulnerabilityResponse | null;
   intelligenceResponse: UrbanIntelligenceResponse | null;
   weatherResponse?: UrbanWeatherResponse | null;
+  lstResponse?: UrbanLstPredictionResponse | null;
+  lstModelsMetadata?: UrbanLstModelsMetadataResponse | null;
+  lstLoading?: boolean;
+  lstError?: string | null;
+  liveEnvResponse?: LiveEnvironmentCurrentResponse | null;
+  liveEnvLoading?: boolean;
+  liveEnvError?: string | null;
   selectedCellId: string | null;
   onSelectCellId: (cellId: string | null) => void;
 }
@@ -173,6 +203,13 @@ export default function BengaluruH3Inspector({
   vulnerabilityResponse,
   intelligenceResponse,
   weatherResponse = null,
+  lstResponse = null,
+  lstModelsMetadata = null,
+  lstLoading = false,
+  lstError = null,
+  liveEnvResponse = null,
+  liveEnvLoading = false,
+  liveEnvError = null,
   selectedCellId,
   onSelectCellId,
 }: BengaluruH3InspectorProps) {
@@ -189,6 +226,8 @@ export default function BengaluruH3Inspector({
     null;
   const selectedWeatherCell: UrbanWeatherCellNowcast | null =
     weatherResponse?.cells.find((c) => c.h3_cell_id === selectedCellId) ?? null;
+  const lstById = indexLstPredictionsByH3(lstResponse);
+  const selectedLstCell = selectedCellId ? (lstById.get(selectedCellId) ?? null) : null;
 
   return (
     <>
@@ -277,7 +316,11 @@ export default function BengaluruH3Inspector({
 
               <div className="mt-2 flex items-center gap-2">
                 <span className="text-[10px] text-white/50">
-                  {layerMeta.directionality === "resilience" ? "Weak (0)" : "Low (0)"}
+                  {activeLayer === "predicted_lst_anomaly"
+                    ? "Cooler (-5°C)"
+                    : layerMeta.directionality === "resilience"
+                      ? "Weak (0)"
+                      : "Low (0)"}
                 </span>
                 <div
                   className={`h-2 flex-1 rounded-full ${
@@ -287,13 +330,41 @@ export default function BengaluruH3Inspector({
                   }`}
                 />
                 <span className="text-[10px] text-white/50">
-                  {layerMeta.directionality === "resilience" ? "Strong (100)" : "High (100)"}
+                  {activeLayer === "predicted_lst_anomaly"
+                    ? "Hotter (+5°C)"
+                    : layerMeta.directionality === "resilience"
+                      ? "Strong (100)"
+                      : "High (100)"}
                 </span>
                 <span className="ml-1 inline-flex items-center gap-1 rounded border border-slate-400/30 bg-slate-500/25 px-1.5 py-0.5 text-[10px] text-slate-200">
                   <span className="h-2 w-2 rounded-full bg-slate-400/60" />
                   Unavailable
                 </span>
               </div>
+
+              {activeLayer === "predicted_lst_anomaly" ? (
+                <div className="mt-2 rounded border border-orange-300/25 bg-orange-500/10 px-2 py-1.5 text-[10px] leading-4 text-orange-100/90">
+                  {h3Resolution !== 8 ? (
+                    <p>
+                      Frozen Track B LST predictions are defined at H3 r8 (
+                      {lstModelsMetadata?.eligible_terrestrial_cells ?? 4702} eligible terrestrial cells).
+                      Switch to H3 r8 to display cell-level ΔLST predictions.
+                    </p>
+                  ) : lstLoading ? (
+                    <p>Loading frozen Bengaluru Track B ΔLST predictions...</p>
+                  ) : lstError ? (
+                    <p className="text-rose-200">LST service unavailable: {lstError}</p>
+                  ) : lstResponse ? (
+                    <p>
+                      {lstResponse.model_track} ({lstResponse.model_version}) •{" "}
+                      {lstResponse.valid_predictions} valid / {lstResponse.unavailable_cells} unavailable cells.
+                      Daytime surface temperature anomaly (ΔLST), not 2m air temperature.
+                    </p>
+                  ) : (
+                    <p>Track B ΔLST predictions unavailable.</p>
+                  )}
+                </div>
+              ) : null}
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-cyan-100/65">
                 <span>Display grid: H3 r{h3Resolution}</span>
@@ -366,6 +437,148 @@ export default function BengaluruH3Inspector({
                 (weights renormalized)
               </p>
             ) : null}
+          </div>
+
+          {/* Frozen Bengaluru Track B Surface Temperature Anomaly (ΔLST) */}
+          <div className="mt-3 rounded-lg border border-orange-300/25 bg-orange-500/[0.08] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-orange-100/90">
+                Predicted Surface ΔLST (Track B)
+              </span>
+              <span className="rounded-full border border-orange-200/35 bg-black/40 px-2 py-0.5 text-[11px] font-semibold text-orange-100">
+                {h3Resolution !== 8
+                  ? "H3 r8 only"
+                  : lstLoading
+                    ? "Loading..."
+                    : isLstCellAvailable(selectedLstCell)
+                      ? `${(selectedLstCell!.predicted_delta_lst_c ?? 0) >= 0 ? "+" : ""}${selectedLstCell!.predicted_delta_lst_c!.toFixed(2)} °C`
+                      : "Unavailable"}
+              </span>
+            </div>
+            {lstError ? (
+              <p className="mt-1.5 text-[11px] text-rose-200/90">
+                LST backend error: {lstError}
+              </p>
+            ) : h3Resolution !== 8 ? (
+              <p className="mt-1.5 text-[11px] text-white/60">
+                Switch to H3 r8 to inspect frozen Track B daytime Landsat ΔLST predictions.
+              </p>
+            ) : selectedLstCell ? (
+              <div className="mt-1.5 space-y-1 text-[11px] text-white/75">
+                <p>
+                  Model: <span className="font-mono text-white/90">{selectedLstCell.model_track}</span>{" "}
+                  ({selectedLstCell.model_version}) • Status: {selectedLstCell.status}
+                </p>
+                {selectedLstCell.dominant_land_cover ? (
+                  <p>Dominant land cover: {selectedLstCell.dominant_land_cover}</p>
+                ) : null}
+                {selectedLstCell.fallback_reason ? (
+                  <p className="text-amber-200/85">Note: {selectedLstCell.fallback_reason}</p>
+                ) : null}
+                {lstResponse?.prediction_timestamp_utc ? (
+                  <p className="text-[10px] text-white/50">
+                    Computed: {lstResponse.prediction_timestamp_utc}
+                  </p>
+                ) : null}
+                <p className="text-[10px] leading-4 text-orange-100/65">
+                  Scene-relative daytime Landsat surface temperature anomaly (~10:30 AM local solar time,
+                  ~100m native TIRS). Not 2m air temperature, UTCI, or a causal intervention estimate.
+                </p>
+              </div>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-white/55">
+                This H3 cell is excluded or unavailable in the Bengaluru terrestrial static feature store.
+              </p>
+            )}
+          </div>
+
+          {/* Live Weather & Air Quality (Open-Meteo Gridded Backend Service) */}
+          <div className="mt-3 rounded-lg border border-sky-300/25 bg-sky-500/[0.08] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-100/90">
+                Live Weather & Air Quality
+              </span>
+              <span className="rounded-full border border-sky-200/30 bg-black/40 px-2 py-0.5 text-[10px] font-medium uppercase text-sky-100">
+                {liveEnvLoading
+                  ? "Loading..."
+                  : liveEnvError
+                    ? "Error"
+                    : liveEnvResponse?.freshness.overall_status ?? "Unavailable"}
+              </span>
+            </div>
+            {liveEnvError ? (
+              <p className="mt-1.5 text-[11px] text-rose-200/90">
+                Live environment service unavailable: {liveEnvError}
+              </p>
+            ) : liveEnvResponse ? (
+              <div className="mt-2 space-y-2 text-[11px]">
+                <div className="grid grid-cols-3 gap-1.5 text-center">
+                  <div className="rounded border border-white/10 bg-black/30 px-1.5 py-1">
+                    <p className="text-[10px] text-white/50">2m Air Temp</p>
+                    <p className="mt-0.5 font-semibold text-white">
+                      {formatMetric(liveEnvResponse.weather.temperature_2m_c, " °C")}
+                    </p>
+                  </div>
+                  <div className="rounded border border-white/10 bg-black/30 px-1.5 py-1">
+                    <p className="text-[10px] text-white/50">Feels Like</p>
+                    <p className="mt-0.5 font-semibold text-white">
+                      {formatMetric(liveEnvResponse.weather.apparent_temperature_c, " °C")}
+                    </p>
+                  </div>
+                  <div className="rounded border border-white/10 bg-black/30 px-1.5 py-1">
+                    <p className="text-[10px] text-white/50">Humidity</p>
+                    <p className="mt-0.5 font-semibold text-white">
+                      {formatMetric(liveEnvResponse.weather.relative_humidity_pct, "%")}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 text-center">
+                  <div className="rounded border border-white/10 bg-black/30 px-1.5 py-1">
+                    <p className="text-[10px] text-white/50">US AQI</p>
+                    <p className="mt-0.5 font-semibold text-white">
+                      {formatMetric(liveEnvResponse.air_quality.us_aqi)}
+                    </p>
+                  </div>
+                  <div className="rounded border border-white/10 bg-black/30 px-1.5 py-1">
+                    <p className="text-[10px] text-white/50">EU AQI</p>
+                    <p className="mt-0.5 font-semibold text-white">
+                      {formatMetric(liveEnvResponse.air_quality.european_aqi)}
+                    </p>
+                  </div>
+                  <div className="rounded border border-white/10 bg-black/30 px-1.5 py-1">
+                    <p className="text-[10px] text-white/50">PM2.5</p>
+                    <p className="mt-0.5 font-semibold text-white">
+                      {formatMetric(liveEnvResponse.air_quality.pm2_5_ug_m3, " µg/m³")}
+                    </p>
+                  </div>
+                </div>
+                <p className="text-[10px] leading-4 text-sky-100/65">
+                  Source: {liveEnvResponse.weather.provider} & {liveEnvResponse.air_quality.provider}
+                  {liveEnvResponse.weather.observation_time_utc
+                    ? ` • Observed: ${liveEnvResponse.weather.observation_time_utc}`
+                    : ""}
+                  {` • Retrieved: ${liveEnvResponse.freshness.retrieved_at_utc}`}
+                  {liveEnvResponse.freshness.cache_hit
+                    ? ` (cached ${Math.round(liveEnvResponse.freshness.cache_age_seconds)}s ago)`
+                    : ""}
+                </p>
+                {(liveEnvResponse.weather.error || liveEnvResponse.air_quality.error) ? (
+                  <p className="text-[10px] text-amber-200/85">
+                    Partial reading:{" "}
+                    {[liveEnvResponse.weather.error, liveEnvResponse.air_quality.error]
+                      .filter(Boolean)
+                      .join(" | ")}
+                  </p>
+                ) : null}
+                <p className="text-[10px] leading-4 text-white/45">
+                  Gridded atmospheric model estimates (~1–11 km weather, ~10–40 km AQ), not in-situ H3 cell sensors.
+                </p>
+              </div>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-white/55">
+                Live environmental readings unavailable for this location.
+              </p>
+            )}
           </div>
 
           {/* Outdoor Biometeorology (UTCI & Wet-Bulb °C) */}

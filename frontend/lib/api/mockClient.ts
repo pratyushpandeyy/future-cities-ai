@@ -1672,7 +1672,9 @@ function getComfortLabel(value: number) {
 // --- Bengaluru High-Resolution H3 Pilot Types & Client ---
 
 export type UrbanH3LayerKey =
+  | "adaptation_priority"
   | "composite_heat_vulnerability"
+  | "predicted_lst_anomaly"
   | "heat_sensitivity_proxy"
   | "green_cooling_capacity"
   | "heat_hazard"

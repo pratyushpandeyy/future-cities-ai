@@ -1,0 +1,119 @@
+{
+  "methodology_version": "gba_adaptation_priority_v1.0",
+  "generated_at_utc": "2026-12-23T15:42:34.144127+00:00",
+  "asset": {
+    "filename": "bengaluru_gba_adaptation_sensitivity_v1.json",
+    "sha256": "7c17217a9ec43c34e03c6c758bf0275aaec93ed15f06639361d82eeb9b783085",
+    "size_bytes": 530975
+  },
+  "n_simulations": 5000,
+  "seed_uniform": 42,
+  "seed_constrained": 142,
+  "summary_stats": {
+    "ward_count": 369,
+    "eligible_ward_count": 369,
+    "complete_ward_count": 267,
+    "partial_ward_count": 102,
+    "unavailable_ward_count": 0,
+    "category_counts": {
+      "Very High": 98,
+      "High": 250,
+      "Moderate": 21,
+      "Low": 0,
+      "Unavailable": 0
+    },
+    "score_distribution": {
+      "min": 50.58,
+      "p25": 60.37,
+      "median": 64.72,
+      "mean": 64.79,
+      "p75": 70.23,
+      "max": 75.92,
+      "std": 5.95
+    },
+    "component_correlations_with_api": {
+      "H": 0.4337,
+      "E": 0.8235,
+      "S": 0.8226,
+      "A": 0.1909
+    },
+    "small_vs_normal_mean_score": {
+      "small_ward_mean": 69.1,
+      "small_ward_count": 124,
+      "normal_ward_mean": 62.61,
+      "normal_ward_count": 245
+    },
+    "complete_vs_partial_mean_score": {
+      "complete_mean": 66.4,
+      "partial_mean": 60.58
+    },
+    "monte_carlo_robustness_counts": {
+      "high": 28,
+      "moderate": 117,
+      "sensitive": 224
+    },
+    "monte_carlo_runtime_ms": 1110.4,
+    "climate_scenario_summary": {
+      "ssp126_vs_ssp585_spearman": 1.0,
+      "ssp126_vs_ssp585_top20_overlap": 20,
+      "ssp126_vs_ssp585_top20_jaccard": 1.0,
+      "consistently_high_or_very_high_count": 345,
+      "mean_gcm_score_spread": 1.41,
+      "max_gcm_score_spread": 2.09,
+      "top_5_ssp585_risers": [
+        {
+          "gba_ward_uid": "north_016",
+          "ward_name": "Amruthahalli",
+          "score_delta": 1.35
+        },
+        {
+          "gba_ward_uid": "north_015",
+          "ward_name": "Byatarayanapura",
+          "score_delta": 1.34
+        },
+        {
+          "gba_ward_uid": "north_017",
+          "ward_name": "Jakkur",
+          "score_delta": 1.32
+        },
+        {
+          "gba_ward_uid": "north_018",
+          "ward_name": "Kempapura",
+          "score_delta": 1.32
+        },
+        {
+          "gba_ward_uid": "central_027",
+          "ward_name": "Ambedkarnagar",
+          "score_delta": 1.29
+        }
+      ],
+      "top_5_rank_shifters": [
+        {
+          "gba_ward_uid": "north_039",
+          "ward_name": "Kaval Byrasandra",
+          "rank_span": 5
+        },
+        {
+          "gba_ward_uid": "central_059",
+          "ward_name": "Nehru Nagar",
+          "rank_span": 4
+        },
+        {
+          "gba_ward_uid": "north_016",
+          "ward_name": "Amruthahalli",
+          "rank_span": 4
+        },
+        {
+          "gba_ward_uid": "north_033",
+          "ward_name": "HRBR Layout",
+          "rank_span": 4
+        },
+        {
+          "gba_ward_uid": "south_008",
+          "ward_name": "Tilak Nagara",
+          "rank_span": 4
+        }
+      ]
+    }
+  }
+}
