@@ -1,16 +1,29 @@
+import re
+
 from app.models.schemas import (
+    AdvisorCitation,
     AdvisorEvidenceBundle,
+    AdvisorGroundedAnalysis,
     AdvisorQueryRequest,
     AdvisorResponse,
     AdvisorSystemAudit,
     ExplanationRequest,
+    ExplanationResponse,
     RAGQueryRequest,
     RecommendationRequest,
     ScenarioScoreRequest,
 )
+from app.services.advisor_evidence import (
+    AdvisorEvidenceRequest,
+    build_advisor_evidence,
+)
 from app.services.advisor_parser import parse_advisor_query
-from app.services.ai_explanation import explain_climate_impact
+from app.services.ai_explanation import (
+    explain_climate_impact,
+    synthesize_grounded_advisor_analysis,
+)
 from app.services.boundaries import get_region_boundary
+from app.services.climate_data.ssp_resolution import resolve_ssp_scenario
 from app.services.rag_retrieval import retrieve_climate_knowledge
 from app.services.recommendation_engine import evaluate_candidate_location
 from app.services.recommendation_engine import generate_recommendations
@@ -20,6 +33,43 @@ from app.services.urban_grid import is_bengaluru_pilot_location, normalize_locat
 from app.services.urban_intelligence import get_urban_intelligence
 from app.services.urban_network import haversine_m
 from app.services.urban_vulnerability import get_urban_vulnerability
+
+
+def _detect_comparison_ward_uid(
+    query_text: str,
+    *,
+    primary_ward_uid: str | None,
+) -> str | None:
+    """Detect a second GBA ward UID or ward name mentioned for cross-ward comparison."""
+    if not primary_ward_uid or not query_text:
+        return None
+    q_lower = query_text.lower()
+    primary_norm = primary_ward_uid.strip().lower()
+
+    # 1. Explicit UID pattern (e.g. central_004, east_021, west_089, north_051, south_040)
+    uid_matches = re.findall(r"\b(?:central|east|north|south|west)_\d{3}\b", q_lower)
+    for m in uid_matches:
+        if m != primary_norm:
+            return m
+
+    # 2. Only scan ward names when comparison intent is present
+    if not any(tok in q_lower for tok in ("compare", "versus", " vs ", "than ", "between ", "which ward")):
+        return None
+    try:
+        from app.services.urban_ward_aggregation import list_urban_wards
+
+        wards = list_urban_wards().wards
+    except Exception:
+        return None
+    # Match longest ward names first to avoid partial substring collisions
+    candidates = sorted(
+        (w for w in wards if w.gba_ward_uid.lower() != primary_norm and len(w.ward_name) >= 4),
+        key=lambda w: -len(w.ward_name),
+    )
+    for w in candidates:
+        if w.ward_name.lower() in q_lower:
+            return w.gba_ward_uid
+    return None
 
 
 def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
@@ -43,9 +93,33 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
         location_result=score.location,
     )
     evidence_package = dict(score.ai_evidence_package or {})
-    urban_h3_evidence = build_bengaluru_h3_advisor_evidence(
-        extracted=extracted,
-        location=score.location,
+    is_bengaluru_context = bool(
+        payload.h3_cell_id
+        or payload.ward_uid
+        or payload.neighbourhood
+        or is_bengaluru_pilot_location(normalize_location(extracted.primary_location))
+        or is_bengaluru_pilot_location(normalize_location(score.location.location_name))
+    )
+    is_structured_urban_query = bool(
+        is_bengaluru_context
+        and not extracted.relocation_intent
+        and not extracted.comparison_locations
+        and (
+            payload.h3_cell_id is not None
+            or payload.ward_uid is not None
+            or payload.neighbourhood is not None
+            or payload.ssp_scenario is not None
+            or payload.comparison_scenario is not None
+        )
+    )
+
+    urban_h3_evidence = (
+        None
+        if is_structured_urban_query
+        else build_bengaluru_h3_advisor_evidence(
+            extracted=extracted,
+            location=score.location,
+        )
     )
     if urban_h3_evidence is not None:
         evidence_package["urban_h3_evidence"] = urban_h3_evidence
@@ -66,48 +140,159 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
             max_chunks=4,
         ),
     )
-    recommendation_request = recommendation_request_for(
-        extracted.primary_location,
-        extracted,
-    )
-    recommendations = generate_recommendations(recommendation_request)
-    explanation = explain_climate_impact(
-        ExplanationRequest(
-            location=score.location.location_name,
-            region=score.location.region,
-            climate_region_type=score.climate_region_type,
-            year=extracted.target_year,
-            warming_level=extracted.warming_level,
-            season=extracted.season,
-            time_of_day="Afternoon",
-            livability_score=score.livability_score,
-            heat_risk=score.heat_risk,
-            flood_risk=score.flood_risk,
-            outdoor_comfort=score.outdoor_comfort,
-            dominant_risk_driver=score.dominant_risk_driver,
-            user_query=payload.query_text,
-            retrieved_knowledge=rag_response.chunks,
-            rag_grounding_summary=rag_response.grounding_summary,
-            evidence_package=evidence_package,
-        ),
-    )
-    comparison_locations = extracted.comparison_locations
-    recommendation_pool = [
-        *recommendations.recommended_regions,
-        *recommendations.fallback_alternatives,
-    ]
-    comparison_recommendations = [
-        region
-        for region in recommendation_pool
-        if region.location_name in comparison_locations
-    ]
-    comparison_names = {region.location_name.lower() for region in comparison_recommendations}
-    for location_name in comparison_locations:
-        if location_name.lower() not in comparison_names:
-            comparison_recommendations.append(
-                evaluate_candidate_location(location_name, recommendation_request),
+
+    structured_evidence_dict: dict[str, object] | None = None
+    grounded_analysis: AdvisorGroundedAnalysis | None = None
+    if is_bengaluru_context:
+        detected_ssps = _extract_ssp_mentions(payload.query_text)
+        req_ssp = payload.ssp_scenario or (detected_ssps[0] if detected_ssps else "ssp245")
+        comp_ssp = payload.comparison_scenario or (
+            detected_ssps[1] if len(detected_ssps) >= 2 else None
+        )
+        req_year = payload.target_year or int(extracted.target_year)
+        comp_year = payload.comparison_year or (req_year if comp_ssp else None)
+        ev_obj = build_advisor_evidence(
+            AdvisorEvidenceRequest(
+                h3_cell_id=payload.h3_cell_id,
+                ward_uid=payload.ward_uid,
+                comparison_ward_uid=payload.comparison_ward_uid
+                or _detect_comparison_ward_uid(
+                    payload.query_text,
+                    primary_ward_uid=payload.ward_uid,
+                ),
+                neighbourhood=payload.neighbourhood
+                or (
+                    extracted.primary_location
+                    if not payload.h3_cell_id and not payload.ward_uid
+                    else None
+                ),
+                latitude=payload.latitude,
+                longitude=payload.longitude,
+                requested_aggregation=(
+                    "ward" if payload.ward_uid else payload.requested_aggregation
+                ),
+                scenario=req_ssp,
+                warming_level=(
+                    None
+                    if payload.ssp_scenario or detected_ssps
+                    else float(extracted.warming_level)
+                ),
+                climate_model=payload.climate_model,
+                year=req_year,
+                month=payload.month,
+                season=str(extracted.season).lower(),
+                comparison_scenario=comp_ssp,
+                comparison_year=comp_year,
+                comparison_month=payload.comparison_month,
+                include_live_environment=payload.include_live_environment,
             )
-    suggested_comparisons = comparison_recommendations or recommendations.recommended_regions[:3]
+        )
+        structured_evidence_dict = ev_obj.model_dump()
+        grounded_analysis = synthesize_grounded_advisor_analysis(
+            query_text=payload.query_text,
+            evidence=ev_obj,
+            retrieved_knowledge=rag_response.chunks,
+        )
+
+    if is_structured_urban_query and grounded_analysis is not None:
+        explanation = ExplanationResponse(
+            human_summary=grounded_analysis.direct_answer,
+            commute_impact=(
+                "Evaluated via grounded Bengaluru H3 r8 evidence; "
+                "see key_findings and evidence_used for details."
+            ),
+            outdoor_activity_impact=(
+                "Daytime Track B ΔLST measures surface temperature anomaly, "
+                "not 2m air temperature or UTCI."
+            ),
+            nighttime_recovery=(
+                "Nighttime thermal recovery depends on CMIP6 Tmin and local urban context; "
+                "see supporting evidence."
+            ),
+            vulnerable_groups_note=(
+                "Population density is contextual and does not measure individual heat exposure."
+            ),
+            confidence_note=grounded_analysis.confidence_rationale or "Grounded in Bengaluru evidence.",
+            explanation_source=grounded_analysis.reasoning_source,
+        )
+        recommendation_model_name = "skipped_for_structured_urban_query"
+        recommendation_summary = (
+            "Relocation screening skipped because this query targets grounded Bengaluru "
+            "urban-climate intelligence rather than cross-city relocation."
+        )
+        suggested_comparisons = []
+        fallback_locations = []
+    else:
+        recommendation_request = recommendation_request_for(
+            extracted.primary_location,
+            extracted,
+        )
+        recommendations = generate_recommendations(recommendation_request)
+        explanation = explain_climate_impact(
+            ExplanationRequest(
+                location=score.location.location_name,
+                region=score.location.region,
+                climate_region_type=score.climate_region_type,
+                year=extracted.target_year,
+                warming_level=extracted.warming_level,
+                season=extracted.season,
+                time_of_day="Afternoon",
+                livability_score=score.livability_score,
+                heat_risk=score.heat_risk,
+                flood_risk=score.flood_risk,
+                outdoor_comfort=score.outdoor_comfort,
+                dominant_risk_driver=score.dominant_risk_driver,
+                user_query=payload.query_text,
+                retrieved_knowledge=rag_response.chunks,
+                rag_grounding_summary=rag_response.grounding_summary,
+                evidence_package=evidence_package,
+            ),
+        )
+        if grounded_analysis is None:
+            grounded_analysis = AdvisorGroundedAnalysis(
+                direct_answer=explanation.human_summary,
+                key_findings=key_risks_for(score, extracted, urban_h3_evidence=None),
+                evidence_used=[],
+                adaptation_considerations=[],
+                limitations_and_gaps=[
+                    "High-resolution H3 r8 Track B ΔLST and packaged 4-SSP Bengaluru CMIP6 "
+                    "evidence are currently available for Bengaluru only; this response uses "
+                    "global regional scenario scoring.",
+                ],
+                confidence_level="low",
+                confidence_rationale="Outside the Bengaluru high-resolution pilot scope.",
+                citations=[
+                    AdvisorCitation(
+                        title=c.title,
+                        publisher=c.publisher or c.source.publisher,
+                        year=c.publication_year or c.source.year,
+                        url=c.source_url or c.source.url,
+                        source_type="retrieved_knowledge",
+                    )
+                    for c in rag_response.chunks[:4]
+                ],
+                reasoning_source=explanation.explanation_source,
+            )
+        comparison_locations = extracted.comparison_locations
+        recommendation_pool = [
+            *recommendations.recommended_regions,
+            *recommendations.fallback_alternatives,
+        ]
+        comparison_recommendations = [
+            region
+            for region in recommendation_pool
+            if region.location_name in comparison_locations
+        ]
+        comparison_names = {region.location_name.lower() for region in comparison_recommendations}
+        for location_name in comparison_locations:
+            if location_name.lower() not in comparison_names:
+                comparison_recommendations.append(
+                    evaluate_candidate_location(location_name, recommendation_request),
+                )
+        suggested_comparisons = comparison_recommendations or recommendations.recommended_regions[:3]
+        recommendation_model_name = recommendations.recommendation_model
+        recommendation_summary = recommendations.explanation_summary
+        fallback_locations = recommendations.fallback_alternatives
 
     return AdvisorResponse(
         interpreted_query=build_interpreted_query(payload.query_text, extracted),
@@ -118,7 +303,7 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
         system_audit=system_audit_for(
             score=score,
             rag_response=rag_response,
-            recommendation_model=recommendations.recommendation_model,
+            recommendation_model=recommendation_model_name,
             boundary_source=boundary.boundary_source,
         ),
         retrieved_knowledge=rag_response.chunks,
@@ -139,6 +324,21 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
             urban_h3_evidence=urban_h3_evidence,
         ),
         urban_h3_evidence=urban_h3_evidence,
+        structured_evidence=structured_evidence_dict,
+        grounded_analysis=grounded_analysis,
+        direct_answer=grounded_analysis.direct_answer if grounded_analysis else None,
+        key_findings=grounded_analysis.key_findings if grounded_analysis else [],
+        evidence_used=grounded_analysis.evidence_used if grounded_analysis else [],
+        adaptation_considerations=(
+            grounded_analysis.adaptation_considerations if grounded_analysis else []
+        ),
+        limitations_and_gaps=(
+            grounded_analysis.limitations_and_gaps if grounded_analysis else []
+        ),
+        confidence_level=(
+            grounded_analysis.confidence_level if grounded_analysis else None
+        ),
+        citations=grounded_analysis.citations if grounded_analysis else [],
         model_outputs=model_outputs_for(score),
         retrieved_context=retrieved_context_for(rag_response),
         ai_reasoning=ai_reasoning_for(
@@ -146,11 +346,11 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
             evidence_package=evidence_package,
             rag_response=rag_response,
         ),
-        recommendation_summary=recommendations.explanation_summary,
+        recommendation_summary=recommendation_summary,
         key_risks=key_risks_for(score, extracted, urban_h3_evidence=urban_h3_evidence),
         suggested_comparison_locations=suggested_comparisons,
         comparison_candidates=suggested_comparisons,
-        fallback_locations=recommendations.fallback_alternatives,
+        fallback_locations=fallback_locations,
         human_explanation=explanation,
         confidence_note=confidence_note_for(
             extracted,
@@ -525,7 +725,9 @@ def build_bengaluru_h3_advisor_evidence(
     ):
         return None
 
-    scenario_code = "ssp585" if float(extracted.warming_level) >= 2.8 else "ssp245"
+    scenario_code = resolve_ssp_scenario(
+        warming_level=float(extracted.warming_level),
+    ).scenario
     intel = get_urban_intelligence(
         location=extracted.primary_location,
         year=int(extracted.target_year),
@@ -677,7 +879,7 @@ def build_bengaluru_h3_advisor_evidence(
         "highest_vulnerability_cells": highest_cells,
         "data_sources_and_provenance": {
             "climate": "WorldClim v2.1 CMIP6 (2.5 arc-minutes native resolution)",
-            "land_cover": "ESA WorldCover 2021 v200 (10m native resolution, 7-point H3 sample)",
+            "land_cover": "ESA WorldCover 2021 v200 (10m native resolution, full zonal pixel aggregation)",
             "street_network": "OpenStreetMap / OSMnx walking network (persisted GraphML v1, geodesic POI distance)",
             "population": "WorldPop 2020 baseline (~100m native resolution; marked unavailable if local raster is absent)",
         },
@@ -753,3 +955,14 @@ def summarize_ranked_h3_cell(vuln_cell, intel_cell) -> dict[str, object]:
             env.built_up_fraction.value if env and env.built_up_fraction else None
         ),
     }
+
+
+def _extract_ssp_mentions(query_text: str) -> list[str]:
+    """Detect ordered unique CMIP6 SSP references such as 'SSP1-2.6' or 'ssp585'."""
+    matches = re.findall(r"\bssp[\s_-]?([1235])[\s._-]?([2478])[\s._-]?([056])\b", query_text.lower())
+    seen: list[str] = []
+    for d1, d2, d3 in matches:
+        code = f"ssp{d1}{d2}{d3}"
+        if code in {"ssp126", "ssp245", "ssp370", "ssp585"} and code not in seen:
+            seen.append(code)
+    return seen

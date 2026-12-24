@@ -1,5 +1,7 @@
-from pydantic import BaseModel, Field, model_validator
 from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
 
 
 class LocationResult(BaseModel):
@@ -58,8 +60,8 @@ class ComponentIndex(BaseModel):
 
 
 class ClimateRasterSample(BaseModel):
-    sampled_value: float
-    grid_cell_id: str
+    sampled_value: float | None = None
+    grid_cell_id: str | None = None
     raster_source: str
     dataset_name: str
     dataset_resolution: str
@@ -72,6 +74,9 @@ class ClimateRasterSample(BaseModel):
     month: int | None = None
     source_path: str | None = None
     is_fallback: bool = False
+    is_synthetic_demo: bool = False
+    unavailable: bool = False
+    unavailable_reason: str | None = None
     provider: str | None = None
     cache_hit: bool = False
 
@@ -321,6 +326,21 @@ class AdvisorQueryRequest(BaseModel):
     query_text: str
     selected_preferences: list[str] = Field(default_factory=list)
     current_scenario_state: dict[str, object] | None = None
+    h3_cell_id: str | None = None
+    ward_uid: str | None = None
+    comparison_ward_uid: str | None = None
+    neighbourhood: str | None = None
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    requested_aggregation: Literal["cell", "ward", "neighbourhood", "city_wide"] = "cell"
+    ssp_scenario: str | None = None
+    climate_model: str | None = None
+    target_year: int | None = Field(default=None, ge=2021, le=2100)
+    month: int | None = Field(default=None, ge=1, le=12)
+    comparison_scenario: str | None = None
+    comparison_year: int | None = Field(default=None, ge=2021, le=2100)
+    comparison_month: int | None = Field(default=None, ge=1, le=12)
+    include_live_environment: bool = True
 
 
 class AdvisorExtractedInputs(BaseModel):
@@ -431,6 +451,56 @@ class RAGQueryResponse(BaseModel):
     grounding_summary: str
 
 
+class AdvisorEvidenceItem(BaseModel):
+    category: Literal[
+        "modelled",
+        "gridded_live_estimate",
+        "projected",
+        "urban_context",
+        "deterministic_screening",
+    ]
+    label: str
+    value: str
+    unit: str | None = None
+    source: str
+    spatial_resolution: str
+    temporal_coverage: str | None = None
+    availability: Literal["available", "partial", "unavailable"] = "available"
+
+
+class AdvisorAdaptationConsideration(BaseModel):
+    intervention: str
+    rationale: str
+    evidence_basis: str
+    impact_status: Literal["unquantified_requires_local_study"] = (
+        "unquantified_requires_local_study"
+    )
+    caveat: str
+
+
+class AdvisorCitation(BaseModel):
+    title: str
+    publisher: str
+    year: int | str | None = None
+    url: str | None = None
+    source_type: Literal["structured_evidence", "retrieved_knowledge"] = "structured_evidence"
+
+
+class AdvisorGroundedAnalysis(BaseModel):
+    direct_answer: str
+    key_findings: list[str] = Field(default_factory=list)
+    evidence_used: list[AdvisorEvidenceItem] = Field(default_factory=list)
+    adaptation_considerations: list[AdvisorAdaptationConsideration] = Field(default_factory=list)
+    limitations_and_gaps: list[str] = Field(default_factory=list)
+    missing_information: list[str] = Field(default_factory=list)
+    suggested_next_investigations: list[str] = Field(default_factory=list)
+    evidence_epistemic_note: str | None = None
+    confidence_level: Literal["high", "medium", "low"] = "medium"
+    confidence_rationale: str = ""
+    citations: list[AdvisorCitation] = Field(default_factory=list)
+    reasoning_source: str = "deterministic_grounded"
+
+
 class AdvisorResponse(BaseModel):
     interpreted_query: str
     extracted_inputs: AdvisorExtractedInputs
@@ -447,6 +517,15 @@ class AdvisorResponse(BaseModel):
     retrieved_evidence_summary: str | None = None
     numeric_evidence: dict[str, object] = Field(default_factory=dict)
     urban_h3_evidence: dict[str, object] | None = None
+    structured_evidence: dict[str, object] | None = None
+    grounded_analysis: AdvisorGroundedAnalysis | None = None
+    direct_answer: str | None = None
+    key_findings: list[str] = Field(default_factory=list)
+    evidence_used: list[AdvisorEvidenceItem] = Field(default_factory=list)
+    adaptation_considerations: list[AdvisorAdaptationConsideration] = Field(default_factory=list)
+    limitations_and_gaps: list[str] = Field(default_factory=list)
+    confidence_level: Literal["high", "medium", "low"] | None = None
+    citations: list[AdvisorCitation] = Field(default_factory=list)
     model_outputs: dict[str, object] = Field(default_factory=dict)
     retrieved_context: dict[str, object] = Field(default_factory=dict)
     ai_reasoning: dict[str, object] = Field(default_factory=dict)
@@ -517,6 +596,9 @@ class ScenarioScoreResponse(BaseModel):
     scientific_sources: list[ScientificSource] = Field(default_factory=list)
     confidence_notes: list[str] = Field(default_factory=list)
     ai_evidence_package: dict[str, object] = Field(default_factory=dict)
+    resolved_ssp: str | None = None
+    ssp_label: str | None = None
+    ssp_resolution_source: str | None = None
     summary: str
 
 
@@ -625,6 +707,14 @@ class UrbanFeatureValue(BaseModel):
     unavailable: bool = False
     features_used: list[str] = Field(default_factory=list)
     method: str | None = None
+    is_ensemble: bool = False
+    ensemble_median: float | None = None
+    ensemble_mean: float | None = None
+    ensemble_min: float | None = None
+    ensemble_max: float | None = None
+    gcm_count: int | None = None
+    models_used: list[str] = Field(default_factory=list)
+    ensemble_label: str | None = None
 
 
 class UrbanEnvironmentCellFeatures(BaseModel):
@@ -696,6 +786,14 @@ class UrbanClimateFeatureValue(BaseModel):
     unavailable: bool = False
     features_used: list[str] = Field(default_factory=list)
     method: str | None = None
+    is_ensemble: bool = False
+    ensemble_median: float | None = None
+    ensemble_mean: float | None = None
+    ensemble_min: float | None = None
+    ensemble_max: float | None = None
+    gcm_count: int | None = None
+    models_used: list[str] = Field(default_factory=list)
+    ensemble_label: str | None = None
 
 
 class UrbanClimateCellFeatures(BaseModel):
@@ -720,6 +818,9 @@ class UrbanClimateResponse(BaseModel):
     supported: bool
     year: int | None = None
     scenario: str | None = None
+    resolved_ssp: str | None = None
+    ssp_label: str | None = None
+    ssp_resolution_source: str | None = None
     model: str | None = None
     season: str | None = None
     month: int | None = None
@@ -789,6 +890,9 @@ class UrbanIntelligenceResponse(BaseModel):
     boundary_source: str | None = None
     year: int | None = None
     scenario: str | None = None
+    resolved_ssp: str | None = None
+    ssp_label: str | None = None
+    ssp_resolution_source: str | None = None
     model: str | None = None
     season: str | None = None
     warming_level: float | None = None
@@ -947,6 +1051,9 @@ class UrbanVulnerabilityResponse(BaseModel):
     boundary_source: str | None = None
     year: int | None = None
     scenario: str | None = None
+    resolved_ssp: str | None = None
+    ssp_label: str | None = None
+    ssp_resolution_source: str | None = None
     model: str | None = None
     season: str | None = None
     warming_level: float | None = None
@@ -961,6 +1068,81 @@ class UrbanVulnerabilityResponse(BaseModel):
     data_quality: str
     generation_time_ms: float | None = None
     cache_metadata: dict[str, object] = Field(default_factory=dict)
+    message: str | None = None
+
+
+class UrbanVulnerabilityGridCellScore(BaseModel):
+    h3_cell_id: str
+    heat_hazard_score: float | None = None
+    heat_sensitivity_score: float | None = None
+    green_cooling_score: float | None = None
+    population_exposure_score: float | None = None
+    composite_vulnerability_score: float | None = None
+    composite_label: str = "Unavailable"
+    unavailable_layers: list[str] = Field(default_factory=list)
+    omitted_composite_dimensions: list[str] = Field(default_factory=list)
+
+
+class UrbanVulnerabilityGridScoresResponse(BaseModel):
+    location: str
+    supported: bool
+    parent_city: str | None = None
+    h3_resolution: int | None = None
+    year: int | None = None
+    scenario: str | None = None
+    resolved_ssp: str | None = None
+    ssp_label: str | None = None
+    model: str | None = None
+    month: int | None = None
+    resolved_climate_period: str | None = None
+    climate_native_resolution: str | None = None
+    network_included: bool = False
+    cell_count: int
+    valid_counts: dict[str, int] = Field(default_factory=dict)
+    formulas: dict[str, str] = Field(default_factory=dict)
+    provenance: dict[str, object] = Field(default_factory=dict)
+    cells: list[UrbanVulnerabilityGridCellScore] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    data_quality: str
+    generation_time_ms: float | None = None
+    message: str | None = None
+
+
+class UrbanAccessibilityGridCellScore(BaseModel):
+    h3_cell_id: str
+    network_accessibility_score: float | None = None
+    network_connectivity_score: float | None = None
+    nearest_park_walk_m: float | None = None
+    nearest_hospital_walk_m: float | None = None
+    cell_snap_distance_m: float | None = None
+    park_snap_distance_m: float | None = None
+    hospital_snap_distance_m: float | None = None
+    walk_node_count: int = 0
+    walk_edge_length_m: float = 0.0
+    park_available: bool = False
+    hospital_available: bool = False
+    status: str = "unmapped_network"
+    score_completeness: Literal["complete", "partial", "unavailable"] = "unavailable"
+
+
+class UrbanAccessibilityGridScoresResponse(BaseModel):
+    location: str
+    supported: bool
+    parent_city: str | None = None
+    h3_resolution: int | None = None
+    schema_version: str | None = None
+    generated_at_utc: str | None = None
+    distance_method: str = "walking_network_shortest_path"
+    asset_sha256: str | None = None
+    cell_count: int
+    coverage_diagnostics: dict[str, object] = Field(default_factory=dict)
+    methodology: dict[str, object] = Field(default_factory=dict)
+    provenance: dict[str, object] = Field(default_factory=dict)
+    cells: list[UrbanAccessibilityGridCellScore] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    data_quality: str
+    generation_time_ms: float | None = None
     message: str | None = None
 
 
