@@ -22,6 +22,8 @@ export class BackendApiError extends Error {
   readonly detail: string;
   readonly isNetworkError: boolean;
   readonly isServiceUnavailable: boolean;
+  readonly isAborted: boolean;
+  readonly isTimeout: boolean;
 
   constructor(params: {
     message: string;
@@ -29,15 +31,30 @@ export class BackendApiError extends Error {
     endpoint: string;
     detail?: string;
     isNetworkError?: boolean;
+    isAborted?: boolean;
+    isTimeout?: boolean;
   }) {
     super(params.message);
     this.name = "BackendApiError";
     this.status = params.status;
     this.endpoint = params.endpoint;
     this.detail = params.detail ?? params.message;
-    this.isNetworkError = Boolean(params.isNetworkError);
-    this.isServiceUnavailable = params.status === 503 || Boolean(params.isNetworkError);
+    this.isAborted = Boolean(params.isAborted);
+    this.isTimeout = Boolean(params.isTimeout);
+    this.isNetworkError = Boolean(params.isNetworkError) && !this.isAborted && !this.isTimeout;
+    this.isServiceUnavailable =
+      !this.isAborted && (params.status === 503 || this.isNetworkError);
   }
+}
+
+export function isIntentionalAbortError(error: unknown): boolean {
+  if (error instanceof BackendApiError) {
+    return error.isAborted;
+  }
+  if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+    return error.name === "AbortError";
+  }
+  return error instanceof Error && error.name === "AbortError";
 }
 
 export interface ApiRequestOptions {
@@ -148,16 +165,28 @@ export async function fetchBackendJson<T>(
 
   const runRequest = async (): Promise<T> => {
     const controller = new AbortController();
-    const onExternalAbort = () => controller.abort();
+    let externallyAborted = false;
+    let timedOut = false;
+
+    const onExternalAbort = () => {
+      externallyAborted = true;
+      controller.abort("cancelled_by_caller");
+    };
     if (options.signal) {
       if (options.signal.aborted) {
-        controller.abort();
+        externallyAborted = true;
+        controller.abort("cancelled_by_caller");
       } else {
         options.signal.addEventListener("abort", onExternalAbort, { once: true });
       }
     }
     const timer =
-      timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort("request_timeout");
+          }, timeoutMs)
+        : undefined;
 
     try {
       const response = await fetchFn(url, {
@@ -189,6 +218,25 @@ export async function fetchBackendJson<T>(
     } catch (error) {
       if (error instanceof BackendApiError) {
         throw error;
+      }
+      if (externallyAborted || options.signal?.aborted) {
+        throw new BackendApiError({
+          message: `Request cancelled for ${normalizedPath}`,
+          status: 0,
+          endpoint: normalizedPath,
+          detail: "Request cancelled",
+          isAborted: true,
+        });
+      }
+      if (timedOut) {
+        const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+        throw new BackendApiError({
+          message: `Request timed out after ${seconds}s for ${normalizedPath}. The server may still be warming scenario caches — click Retry to try again.`,
+          status: 408,
+          endpoint: normalizedPath,
+          detail: `Request timed out after ${seconds}s`,
+          isTimeout: true,
+        });
       }
       const message =
         error instanceof Error ? error.message : "Network request failed";

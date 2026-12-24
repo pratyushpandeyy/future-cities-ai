@@ -36,6 +36,7 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from app.services.climate_data.ssp_resolution import UnsupportedScenarioError
+from app.services.single_flight import SingleFlightCache
 from app.services.urban_ward_aggregation import (
     EXPECTED_CORPORATIONS,
     EXPECTED_WARD_COUNT,
@@ -724,8 +725,33 @@ def _dominant_driver_label(
     return labels[best_k] if best_k else None
 
 
-@lru_cache(maxsize=32)
+_PRIORITY_SCENARIO_CACHE: SingleFlightCache[
+    tuple[int, str, str | None, int],
+    tuple[
+        AdaptationPriorityWardsResponse,
+        dict[str, dict[str, WeightingScenarioWardResult]],
+        dict[str, dict[str, float | int | None]],
+    ],
+] = SingleFlightCache(maxsize=32)
+
+
 def _compute_all_wards_priority_cached(
+    year: int,
+    scenario: str,
+    model: str | None,
+    month: int,
+) -> tuple[
+    AdaptationPriorityWardsResponse,
+    dict[str, dict[str, WeightingScenarioWardResult]],
+    dict[str, dict[str, float | int | None]],
+]:
+    return _PRIORITY_SCENARIO_CACHE.get_or_compute(
+        (year, scenario, model, month),
+        lambda: _compute_all_wards_priority_impl(year, scenario, model, month),
+    )
+
+
+def _compute_all_wards_priority_impl(
     year: int,
     scenario: str,
     model: str | None,

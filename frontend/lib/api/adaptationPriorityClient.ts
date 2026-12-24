@@ -207,7 +207,7 @@ export async function fetchAdaptationPriorityWards(
   return fetchBackendJson<AdaptationPriorityWardsResponse>(
     `/api/adaptation-priority/wards${query ? `?${query}` : ""}`,
     { method: "GET" },
-    { cacheTtlMs: 300_000, timeoutMs: 45_000, ...options },
+    { cacheTtlMs: 300_000, timeoutMs: 60_000, ...options },
   );
 }
 
@@ -225,7 +225,7 @@ export async function fetchAdaptationPriorityWardDetail(
   return fetchBackendJson<WardAdaptationPriorityDetailResponse>(
     `/api/adaptation-priority/wards/${encodeURIComponent(wardUid)}${query ? `?${query}` : ""}`,
     { method: "GET" },
-    { cacheTtlMs: 300_000, timeoutMs: 45_000, ...options },
+    { cacheTtlMs: 300_000, timeoutMs: 60_000, ...options },
   );
 }
 

@@ -244,29 +244,43 @@ class BengaluruClimateDeploymentStore:
             )
         }
 
-        # Build fast lookup index by (scenario, period, month, model)
+        # Build fast lookup index by (scenario, period, month, model) without per-element pd.isna overhead
         pixel_index: dict[
             tuple[str, str, int, str],
             dict[tuple[int, int], tuple[float | None, float | None, float | None]],
         ] = {}
-        for (scenario, period, month, model), group in pixels_df.groupby(
-            ["scenario", "period", "month", "model"], sort=False
+        isfinite = math.isfinite
+        scenarios_col = pixels_df["scenario"].astype(str).tolist()
+        periods_col = pixels_df["period"].astype(str).tolist()
+        months_col = pixels_df["month"].to_numpy(dtype=np.int64).tolist()
+        models_col = pixels_df["model"].astype(str).tolist()
+        rows_col = pixels_df["native_row"].to_numpy(dtype=np.int64).tolist()
+        cols_col = pixels_df["native_col"].to_numpy(dtype=np.int64).tolist()
+        tmax_col = pixels_df["tmax_c"].to_numpy(dtype=np.float64).tolist()
+        tmin_col = pixels_df["tmin_c"].to_numpy(dtype=np.float64).tolist()
+        prec_col = pixels_df["prec_mm"].to_numpy(dtype=np.float64).tolist()
+
+        for sc, per, mo, mod, r, c, tmax, tmin, prec in zip(
+            scenarios_col,
+            periods_col,
+            months_col,
+            models_col,
+            rows_col,
+            cols_col,
+            tmax_col,
+            tmin_col,
+            prec_col,
         ):
-            key = (str(scenario), str(period), int(month), str(model))
-            cell_map: dict[tuple[int, int], tuple[float | None, float | None, float | None]] = {}
-            for r, c, tmax, tmin, prec in zip(
-                group["native_row"].to_numpy(),
-                group["native_col"].to_numpy(),
-                group["tmax_c"].to_numpy(),
-                group["tmin_c"].to_numpy(),
-                group["prec_mm"].to_numpy(),
-            ):
-                cell_map[(int(r), int(c))] = (
-                    None if pd.isna(tmax) or not math.isfinite(float(tmax)) else float(tmax),
-                    None if pd.isna(tmin) or not math.isfinite(float(tmin)) else float(tmin),
-                    None if pd.isna(prec) or not math.isfinite(float(prec)) else float(prec),
-                )
-            pixel_index[key] = cell_map
+            key = (sc, per, mo, mod)
+            cell_map = pixel_index.get(key)
+            if cell_map is None:
+                cell_map = {}
+                pixel_index[key] = cell_map
+            cell_map[(r, c)] = (
+                tmax if isfinite(tmax) else None,
+                tmin if isfinite(tmin) else None,
+                prec if isfinite(prec) else None,
+            )
         self._pixel_index = pixel_index
 
     def resolve_pixel_for_cell(
@@ -335,6 +349,11 @@ class BengaluruClimateDeploymentStore:
             "prec": {},
         }
         var_indices = (("tmax", 0), ("tmin", 1), ("prec", 2))
+        # Deduplicate per native pixel (~197 pixels vs 4,752 H3 cells) since PixelClimateStat is frozen
+        pixel_cache: dict[
+            tuple[int, int],
+            tuple[PixelClimateStat | None, PixelClimateStat | None, PixelClimateStat | None],
+        ] = {}
 
         for cell_id, lat, lon in cells:
             rc = self.resolve_pixel_for_cell(
@@ -344,53 +363,73 @@ class BengaluruClimateDeploymentStore:
             )
             if rc is None:
                 continue
-            row, col = rc
 
-            for var_name, idx in var_indices:
-                contributing_models: list[str] = []
-                values: list[float] = []
-                for gcm, cell_map in model_maps:
-                    triple = cell_map.get(rc)
-                    if triple is None:
+            cached_triple = pixel_cache.get(rc)
+            if cached_triple is None:
+                row, col = rc
+                built: list[PixelClimateStat | None] = [None, None, None]
+                for _var_name, idx in var_indices:
+                    contributing_models: list[str] = []
+                    values: list[float] = []
+                    for gcm, cell_map in model_maps:
+                        triple = cell_map.get(rc)
+                        if triple is None:
+                            continue
+                        val = triple[idx]
+                        if val is None or not math.isfinite(val):
+                            continue
+                        contributing_models.append(gcm)
+                        values.append(val)
+
+                    if not values:
                         continue
-                    val = triple[idx]
-                    if val is None or not math.isfinite(val):
-                        continue
-                    contributing_models.append(gcm)
-                    values.append(val)
 
-                if not values:
-                    continue
+                    if not is_ensemble:
+                        built[idx] = PixelClimateStat(
+                            value=values[0],
+                            native_row=row,
+                            native_col=col,
+                            model=contributing_models[0],
+                            is_ensemble=False,
+                            gcm_count=1,
+                            models_used=(contributing_models[0],),
+                        )
+                    else:
+                        n_vals = len(values)
+                        if n_vals == 3:
+                            a, b, c = sorted(values)
+                            median_val = b
+                            min_val = a
+                            max_val = c
+                            mean_val = (a + b + c) / 3.0
+                        else:
+                            arr = np.asarray(values, dtype=np.float64)
+                            median_val = float(np.median(arr))
+                            mean_val = float(np.mean(arr))
+                            min_val = float(np.min(arr))
+                            max_val = float(np.max(arr))
+                        built[idx] = PixelClimateStat(
+                            value=median_val,
+                            native_row=row,
+                            native_col=col,
+                            model="ensemble_median",
+                            is_ensemble=True,
+                            ensemble_median=median_val,
+                            ensemble_mean=mean_val,
+                            ensemble_min=min_val,
+                            ensemble_max=max_val,
+                            gcm_count=n_vals,
+                            models_used=tuple(contributing_models),
+                        )
+                cached_triple = (built[0], built[1], built[2])
+                pixel_cache[rc] = cached_triple
 
-                if not is_ensemble:
-                    results[var_name][cell_id] = PixelClimateStat(
-                        value=values[0],
-                        native_row=row,
-                        native_col=col,
-                        model=contributing_models[0],
-                        is_ensemble=False,
-                        gcm_count=1,
-                        models_used=(contributing_models[0],),
-                    )
-                else:
-                    arr = np.asarray(values, dtype=np.float64)
-                    median_val = float(np.median(arr))
-                    mean_val = float(np.mean(arr))
-                    min_val = float(np.min(arr))
-                    max_val = float(np.max(arr))
-                    results[var_name][cell_id] = PixelClimateStat(
-                        value=median_val,
-                        native_row=row,
-                        native_col=col,
-                        model="ensemble_median",
-                        is_ensemble=True,
-                        ensemble_median=median_val,
-                        ensemble_mean=mean_val,
-                        ensemble_min=min_val,
-                        ensemble_max=max_val,
-                        gcm_count=len(contributing_models),
-                        models_used=tuple(contributing_models),
-                    )
+            if cached_triple[0] is not None:
+                results["tmax"][cell_id] = cached_triple[0]
+            if cached_triple[1] is not None:
+                results["tmin"][cell_id] = cached_triple[1]
+            if cached_triple[2] is not None:
+                results["prec"][cell_id] = cached_triple[2]
 
         return results
 
