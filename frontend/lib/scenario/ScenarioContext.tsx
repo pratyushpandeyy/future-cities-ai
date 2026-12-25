@@ -44,23 +44,42 @@ function ScenarioUrlSynchronizer({
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const lastAppliedQueryRef = useRef<string | null>(null);
+  // Track Next.js searchParams hydration separately from window.history.replaceState
+  // so rapid consecutive control clicks never revert to a stale useSearchParams() snapshot.
+  const lastHydratedSearchParamsRef = useRef<string | null>(null);
+  const scenarioRef = useRef<Cmip6ScenarioSelection>(scenario);
+  scenarioRef.current = scenario;
 
-  // 1. Hydrate shared state when navigating to a URL carrying valid scenario params
+  // 1. Hydrate shared state ONLY when Next.js route searchParams actually change
   useEffect(() => {
     const queryStr = searchParams.toString();
-    if (queryStr === lastAppliedQueryRef.current) {
+    if (queryStr === lastHydratedSearchParamsRef.current) {
       return;
     }
+    lastHydratedSearchParamsRef.current = queryStr;
     const { scenario: parsed, hasAnyScenarioParam } =
-      parseScenarioFromSearchParams(searchParams, scenario);
-    if (hasAnyScenarioParam && !scenariosEqual(parsed, scenario)) {
+      parseScenarioFromSearchParams(searchParams, scenarioRef.current);
+    if (hasAnyScenarioParam && !scenariosEqual(parsed, scenarioRef.current)) {
       onHydrateFromUrl(parsed);
     }
-    lastAppliedQueryRef.current = queryStr;
-  }, [searchParams, scenario, onHydrateFromUrl]);
+  }, [searchParams, onHydrateFromUrl]);
 
-  // 2. Keep URL query params synchronized on scenario-aware routes without full reload
+  // 2. Support browser back/forward navigation (popstate) cleanly
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      const urlParams = new URLSearchParams(window.location.search);
+      const { scenario: parsed, hasAnyScenarioParam } =
+        parseScenarioFromSearchParams(urlParams, scenarioRef.current);
+      if (hasAnyScenarioParam && !scenariosEqual(parsed, scenarioRef.current)) {
+        onHydrateFromUrl(parsed);
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [onHydrateFromUrl]);
+
+  // 3. Keep URL query params synchronized on scenario-aware routes without full reload
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!SCENARIO_SYNCED_ROUTES.has(pathname)) return;
@@ -72,7 +91,6 @@ function ScenarioUrlSynchronizer({
 
     if (nextSearch !== currentSearch) {
       const nextUrl = `${pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
-      lastAppliedQueryRef.current = nextSearch;
       window.history.replaceState(window.history.state, "", nextUrl);
     }
   }, [pathname, scenario]);
