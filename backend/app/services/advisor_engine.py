@@ -96,6 +96,7 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
     is_bengaluru_context = bool(
         payload.h3_cell_id
         or payload.ward_uid
+        or payload.admin_unit_id
         or payload.neighbourhood
         or is_bengaluru_pilot_location(normalize_location(extracted.primary_location))
         or is_bengaluru_pilot_location(normalize_location(score.location.location_name))
@@ -107,6 +108,7 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
         and (
             payload.h3_cell_id is not None
             or payload.ward_uid is not None
+            or payload.admin_unit_id is not None
             or payload.neighbourhood is not None
             or payload.ssp_scenario is not None
             or payload.comparison_scenario is not None
@@ -160,16 +162,27 @@ def answer_advisor_query(payload: AdvisorQueryRequest) -> AdvisorResponse:
                     payload.query_text,
                     primary_ward_uid=payload.ward_uid,
                 ),
+                admin_level=payload.admin_level,
+                admin_unit_id=payload.admin_unit_id,
+                comparison_admin_unit_id=payload.comparison_admin_unit_id,
                 neighbourhood=payload.neighbourhood
                 or (
                     extracted.primary_location
-                    if not payload.h3_cell_id and not payload.ward_uid
+                    if not payload.h3_cell_id
+                    and not payload.ward_uid
+                    and not payload.admin_unit_id
                     else None
                 ),
                 latitude=payload.latitude,
                 longitude=payload.longitude,
                 requested_aggregation=(
-                    "ward" if payload.ward_uid else payload.requested_aggregation
+                    "ward"
+                    if payload.ward_uid
+                    else (
+                        "admin_unit"
+                        if payload.admin_unit_id and payload.admin_level
+                        else payload.requested_aggregation
+                    )
                 ),
                 scenario=req_ssp,
                 warming_level=(

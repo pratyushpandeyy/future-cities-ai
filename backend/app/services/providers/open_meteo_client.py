@@ -116,3 +116,22 @@ class OpenMeteoClient:
             "timezone": "UTC",
         }
         return await self._get_json(self.air_quality_url, params)
+
+    async def fetch_historical_air_quality(
+        self,
+        *,
+        latitude: float,
+        longitude: float,
+        start_date: str,
+        end_date: str,
+    ) -> dict[str, Any]:
+        """Fetch hourly CAMS historical air-quality series (pm2_5, pm10, nitrogen_dioxide, ozone)."""
+        params = {
+            "latitude": round(float(latitude), 5),
+            "longitude": round(float(longitude), 5),
+            "hourly": "pm2_5,pm10,nitrogen_dioxide,ozone",
+            "start_date": start_date,
+            "end_date": end_date,
+            "timezone": "UTC",
+        }
+        return await self._get_json(self.air_quality_url, params)

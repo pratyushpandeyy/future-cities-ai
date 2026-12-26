@@ -37,7 +37,7 @@ from app.services.urban_ward_aggregation import (
     get_urban_ward_grid_scores,
 )
 
-INTERVENTION_LIBRARY_VERSION = "gba_interventions_v1.0"
+INTERVENTION_LIBRARY_VERSION = "gba_interventions_v2.0"
 
 InterventionCategory = Literal[
     "Urban greening",
@@ -55,6 +55,8 @@ SuitabilityCategory = Literal[
 ]
 
 EvidenceQuality = Literal["high", "moderate", "limited"]
+EvidenceConfidence = Literal["high", "moderate", "low"]
+ImplementationFeasibilityStatus = Literal["unverified_requires_site_audit"]
 TimeHorizon = Literal["short_term", "medium_term", "long_term"]
 ImplementationComplexity = Literal["low_to_moderate", "moderate", "high"]
 
@@ -127,18 +129,45 @@ class SupportingIndicatorEvidence(BaseModel):
     completeness_status: CompletenessStatus | None = None
 
 
+class InterventionScoreFactor(BaseModel):
+    indicator_key: str
+    label: str
+    value: float | None = None
+    unit: str
+    weight: float
+    direction: Literal["positive", "negative_penalty"]
+    contribution: float
+    rationale: str
+
+
 class WardInterventionAssessment(BaseModel):
     intervention_id: str
     name: str
     category: InterventionCategory
     suitability_category: SuitabilityCategory
+    suitability_score: float | None = Field(default=None, ge=0.0, le=100.0)
+    suitability_score_note: str = (
+        "Transparent 0–100 intervention-specific indicator alignment score (Stage 12.7). "
+        "Does NOT represent expected °C cooling, cost-effectiveness, or implementation readiness."
+    )
     evidence_quality: EvidenceQuality
+    evidence_confidence: EvidenceConfidence = "moderate"
+    evidence_confidence_rationale: str = ""
+    implementation_feasibility_status: ImplementationFeasibilityStatus = (
+        "unverified_requires_site_audit"
+    )
+    implementation_feasibility_note: str = (
+        "Implementation feasibility (land tenure, roof structure, utilities, drainage, budgets) "
+        "is NOT verified by remote-sensing or ward-level indicators; local site audits are required."
+    )
     indicative_time_horizon: TimeHorizon
     indicative_complexity: ImplementationComplexity
     problem_addressed: str
     supporting_indicators: list[SupportingIndicatorEvidence]
+    scoring_breakdown: list[InterventionScoreFactor] = Field(default_factory=list)
     reasons_for_suitability: list[str]
     reasons_against_suitability: list[str]
+    lower_rank_explanation: str | None = None
     missing_information: list[str]
     implementation_considerations: dict[str, Any]
     evidence_sources: list[InterventionEvidenceSource]
@@ -210,6 +239,8 @@ class CrossWardInterventionItem(BaseModel):
     is_small_ward_sub_h3_r8: bool
     ward_data_completeness: CompletenessStatus
     suitability_category: SuitabilityCategory
+    suitability_score: float | None = None
+    evidence_confidence: EvidenceConfidence = "moderate"
     primary_reason: str
     priority_category_context: str
 
@@ -1055,6 +1086,73 @@ def _build_indicator_snapshot_from_ward(
     }
 
 
+def _ramp(val: float, lo: float, hi: float) -> float:
+    """Smooth piecewise-linear ramp from 0.0 (<= lo) to 1.0 (>= hi)."""
+    if hi <= lo:
+        return 0.0
+    if val <= lo:
+        return 0.0
+    if val >= hi:
+        return 1.0
+    return (val - lo) / (hi - lo)
+
+
+def _inv_ramp(val: float, lo: float, hi: float) -> float:
+    """Inverse ramp: 1.0 (<= lo) down to 0.0 (>= hi)."""
+    return 1.0 - _ramp(val, lo, hi)
+
+
+def _compute_evidence_confidence(
+    snap: dict[str, SupportingIndicatorEvidence],
+    required_keys: list[str],
+    optional_keys: list[str],
+    *,
+    is_small_ward: bool,
+    ward_completeness: CompletenessStatus,
+) -> tuple[EvidenceConfidence, str]:
+    """Strictly separate ward-level evidence confidence from suitability and feasibility."""
+    missing_req = [k for k in required_keys if k not in snap or snap[k].value is None]
+    if missing_req:
+        return (
+            "low",
+            f"Low confidence: missing required indicator(s) ({', '.join(missing_req)}).",
+        )
+
+    coverages: list[float] = []
+    for k in required_keys:
+        cov = snap[k].valid_area_coverage_fraction
+        if cov is not None and math.isfinite(cov):
+            coverages.append(cov)
+    min_cov = min(coverages) if coverages else 1.0
+    missing_opt = [k for k in optional_keys if k not in snap or snap[k].value is None]
+
+    if min_cov < 0.60 or ward_completeness == "unavailable":
+        return (
+            "low",
+            f"Low confidence: minimum valid-area coverage across required indicators is {min_cov * 100:.0f}%.",
+        )
+
+    caveats: list[str] = []
+    if is_small_ward:
+        caveats.append("ward area <1 H3 r8 cell (~0.74 km²)")
+    if ward_completeness == "partial":
+        caveats.append("partial ward H3 coverage")
+    if min_cov < 0.90:
+        caveats.append(f"min indicator coverage {min_cov * 100:.0f}%")
+    if missing_opt:
+        caveats.append(f"optional corroborator unavailable ({', '.join(missing_opt)})")
+
+    if caveats:
+        return (
+            "moderate",
+            f"Moderate confidence: all required indicators available, with caveat(s): {'; '.join(caveats)}.",
+        )
+    return (
+        "high",
+        "High confidence: all required indicators available with >=90% valid-area coverage and full ward completeness.",
+    )
+
+
 def evaluate_intervention_for_indicators(
     defn: InterventionDefinition,
     snap: dict[str, SupportingIndicatorEvidence],
@@ -1062,10 +1160,16 @@ def evaluate_intervention_for_indicators(
     is_small_ward: bool = False,
     ward_completeness: CompletenessStatus = "complete",
 ) -> WardInterventionAssessment:
-    """Deterministically evaluate a single intervention against observed ward indicators.
+    """Stage 12.7 — Intervention-specific deterministic suitability scoring engine.
 
-    Never coerces missing indicators to 0.0; returns `Insufficient data` when required
-    inputs are absent.
+    Separates:
+      1. Suitability score (0–100) & qualitative class from intervention-specific
+         positive indicators and negative penalties (never double-counting API).
+      2. Evidence confidence (high / moderate / low) from data completeness & coverage.
+      3. Implementation feasibility (always `unverified_requires_site_audit`).
+
+    Never coerces missing indicators to 0.0; missing required inputs yield
+    `Insufficient data` with `suitability_score=None` and `evidence_confidence="low"`.
     """
 
     def val(k: str) -> float | None:
@@ -1086,235 +1190,298 @@ def evaluate_intervention_for_indicators(
     reasons_for: list[str] = []
     reasons_against: list[str] = []
     missing_info = list(defn.data_required_for_feasibility)
-    cat: SuitabilityCategory = "Limited suitability"
+    factors: list[InterventionScoreFactor] = []
     iid = defn.intervention_id
 
+    required_keys: list[str] = []
+    optional_keys: list[str] = []
+    pos_specs: list[tuple[str, float, float, str]] = []  # (key, weight, norm_0_1, rationale)
+    penalties: list[tuple[str, float, str]] = []  # (key, penalty_pts_positive, rationale)
+    strong_gate = True
+    max_cap_category: SuitabilityCategory | None = None
+    max_cap_score: float | None = None
+
     if iid == "cool_roofs":
-        if built is None or haz is None or sens is None or exp is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required built-up, heat hazard, sensitivity, or exposure indicator is unavailable.")
-        elif built >= 0.60 and (sens >= 60.0 or haz >= 55.0) and exp >= 55.0:
-            cat = "Strong candidate"
-            reasons_for.append(
-                f"High built-up fraction ({built * 100:.1f}%), elevated heat hazard ({haz:.1f}/100) / "
-                f"surface sensitivity ({sens:.1f}/100), and high population exposure ({exp:.1f}/100)."
-            )
-        elif built >= 0.35 and (sens >= 45.0 or haz >= 45.0):
-            cat = "Potential candidate"
-            reasons_for.append(
-                f"Moderate built-up fraction ({built * 100:.1f}%) with heat hazard {haz:.1f}/100."
-            )
-        else:
-            cat = "Limited suitability"
-            reasons_against.append(
-                f"Lower built-up surface share ({built * 100:.1f}%) limits ward-wide roof coverage potential."
-            )
-        if lst is not None and lst > 0.5:
-            reasons_for.append(f"Positive Track B daytime surface anomaly ({lst:+.2f} °C) corroborates daytime roof/surface heating.")
-        reasons_against.append("Built-up fraction does not confirm roof material, structural soundness, or ownership.")
+        required_keys = ["built_up_fraction", "population_exposure_score", "heat_hazard_score"]
+        optional_keys = ["predicted_delta_lst_c", "tree_cover_fraction"]
+        if built is not None and exp is not None and haz is not None:
+            pos_specs.append(("built_up_fraction", 0.45, _ramp(built, 0.30, 0.90), f"Built-up roof-stock proxy ({built * 100:.1f}%)."))
+            if lst is not None:
+                pos_specs.append(("predicted_delta_lst_c", 0.25, _ramp(lst, -0.5, 2.0), f"Daytime Track B surface anomaly ({lst:+.2f} °C)."))
+            pos_specs.append(("population_exposure_score", 0.20, _ramp(exp, 35.0, 95.0), f"Population exposure ({exp:.1f}/100)."))
+            pos_specs.append(("heat_hazard_score", 0.10, _ramp(haz, 40.0, 75.0), f"CMIP6 heat hazard ({haz:.1f}/100)."))
+            if tree is not None and tree > 0.30:
+                pen = round(15.0 * _ramp(tree, 0.30, 0.55), 1)
+                if pen > 0:
+                    penalties.append(("tree_cover_fraction", pen, f"Substantial existing canopy ({tree * 100:.1f}%) already provides shading."))
+            strong_gate = built >= 0.55 and exp >= 50.0
+            if built >= 0.55:
+                reasons_for.append(f"High built-up fraction ({built * 100:.1f}%) with population exposure {exp:.1f}/100.")
+            elif built >= 0.35:
+                reasons_for.append(f"Moderate built-up fraction ({built * 100:.1f}%) supports targeted roof retrofits.")
+            else:
+                reasons_against.append(f"Low built-up surface share ({built * 100:.1f}%) limits ward-wide roof-coating reach.")
+            if lst is not None and lst > 0.4:
+                reasons_for.append(f"Elevated Track B daytime ΔLST ({lst:+.2f} °C) corroborates daytime roof/surface heating.")
+            reasons_against.append("Built-up fraction does not confirm roof material, structural soundness, slope, or ownership.")
 
     elif iid == "urban_tree_planting":
-        if tree is None or haz is None or exp is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required tree cover, heat hazard, or population exposure indicator is unavailable.")
-        elif tree < 0.20 and haz >= 50.0 and exp >= 55.0:
-            cat = "Strong candidate"
-            reasons_for.append(
-                f"Low existing tree canopy ({tree * 100:.1f}%) combined with heat hazard {haz:.1f}/100 "
-                f"and high population exposure ({exp:.1f}/100)."
-            )
-        elif tree < 0.35 and haz >= 45.0:
-            cat = "Potential candidate"
-            reasons_for.append(
-                f"Moderate tree canopy ({tree * 100:.1f}%) with heat hazard {haz:.1f}/100 leaves room for targeted shade planting."
-            )
-        else:
-            cat = "Limited suitability"
-            reasons_against.append(
-                f"Tree canopy is already relatively substantial ({tree * 100:.1f}%); canopy preservation takes precedence over new planting."
-            )
-        reasons_against.append("Low tree cover does not guarantee available public planting space or utility clearance.")
+        required_keys = ["tree_cover_fraction", "heat_sensitivity_score", "population_exposure_score", "heat_hazard_score"]
+        optional_keys = ["built_up_fraction"]
+        if tree is not None and sens is not None and exp is not None and haz is not None:
+            pos_specs.append(("tree_cover_fraction", 0.45, _inv_ramp(tree, 0.03, 0.35), f"Existing tree canopy deficit ({tree * 100:.1f}% cover)."))
+            pos_specs.append(("heat_sensitivity_score", 0.25, _ramp(sens, 35.0, 85.0), f"Surface heat sensitivity ({sens:.1f}/100)."))
+            pos_specs.append(("population_exposure_score", 0.20, _ramp(exp, 35.0, 95.0), f"Population exposure ({exp:.1f}/100)."))
+            pos_specs.append(("heat_hazard_score", 0.10, _ramp(haz, 40.0, 75.0), f"CMIP6 heat hazard ({haz:.1f}/100)."))
+            if built is not None and built > 0.82:
+                pen = round(14.0 * _ramp(built, 0.82, 0.96), 1)
+                if pen > 0:
+                    penalties.append(("built_up_fraction", pen, f"Hyper-dense built-up saturation ({built * 100:.1f}%) constrains ground-level planting space."))
+            if tree >= 0.28:
+                pen = round(25.0 * _ramp(tree, 0.28, 0.45), 1)
+                if pen > 0:
+                    penalties.append(("tree_cover_fraction", pen, f"Existing canopy ({tree * 100:.1f}%) favors preservation over new planting."))
+            strong_gate = tree < 0.22 and exp >= 45.0
+            if tree < 0.22:
+                reasons_for.append(f"Low tree canopy ({tree * 100:.1f}%) with surface heat sensitivity {sens:.1f}/100 and exposure {exp:.1f}/100.")
+            elif tree < 0.32:
+                reasons_for.append(f"Moderate tree canopy ({tree * 100:.1f}%) leaves room for targeted shade planting.")
+            else:
+                reasons_against.append(f"Tree canopy is already relatively high ({tree * 100:.1f}%); canopy preservation takes priority over new planting.")
+            reasons_against.append("Low tree cover does NOT imply available public planting land or underground utility clearance.")
 
     elif iid == "shaded_pedestrian_corridors":
-        if conn is None or haz is None or exp is None or tree is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required street connectivity, heat hazard, exposure, or tree cover indicator is unavailable.")
-        elif conn >= 55.0 and haz >= 50.0 and exp >= 55.0 and tree < 0.25:
-            cat = "Strong candidate"
-            reasons_for.append(
-                f"High street connectivity ({conn:.1f}/100), high population exposure ({exp:.1f}/100), "
-                f"heat hazard {haz:.1f}/100, and limited tree canopy ({tree * 100:.1f}%)."
-            )
-        elif conn >= 40.0 and haz >= 45.0:
-            cat = "Potential candidate"
-            reasons_for.append(
-                f"Moderate street connectivity ({conn:.1f}/100) supports targeted shade along key commuter corridors."
-            )
-        else:
-            cat = "Limited suitability"
-            reasons_against.append(
-                f"Lower street network connectivity ({conn:.1f}/100) suggests foundational pedestrian network upgrades are needed first."
-            )
-        reasons_against.append("Street connectivity does not measure actual footpath width, encroachments, or pedestrian volume.")
+        required_keys = ["network_connectivity_score", "tree_cover_fraction", "population_exposure_score", "heat_hazard_score"]
+        if conn is not None and tree is not None and exp is not None and haz is not None:
+            pos_specs.append(("network_connectivity_score", 0.40, _ramp(conn, 45.0, 95.0), f"Pedestrian street connectivity ({conn:.1f}/100)."))
+            pos_specs.append(("tree_cover_fraction", 0.25, _inv_ramp(tree, 0.05, 0.35), f"Unshaded corridor proxy ({tree * 100:.1f}% tree cover)."))
+            pos_specs.append(("population_exposure_score", 0.25, _ramp(exp, 40.0, 95.0), f"Population exposure ({exp:.1f}/100)."))
+            pos_specs.append(("heat_hazard_score", 0.10, _ramp(haz, 40.0, 75.0), f"CMIP6 heat hazard ({haz:.1f}/100)."))
+            if conn < 45.0:
+                pen = round(20.0 * _inv_ramp(conn, 20.0, 45.0), 1)
+                if pen > 0:
+                    penalties.append(("network_connectivity_score", pen, f"Low street connectivity ({conn:.1f}/100) indicates basic footpath network gaps first."))
+            if tree > 0.28:
+                pen = round(15.0 * _ramp(tree, 0.28, 0.45), 1)
+                if pen > 0:
+                    penalties.append(("tree_cover_fraction", pen, f"Higher existing tree canopy ({tree * 100:.1f}%) reduces corridor shade deficit."))
+            strong_gate = conn >= 52.0 and tree < 0.26
+            if conn >= 52.0 and tree < 0.26:
+                reasons_for.append(f"Connected street grid ({conn:.1f}/100) with limited canopy ({tree * 100:.1f}%) and high exposure ({exp:.1f}/100).")
+            elif conn >= 40.0:
+                reasons_for.append(f"Moderate street connectivity ({conn:.1f}/100) supports selective shade corridors.")
+            else:
+                reasons_against.append(f"Lower street connectivity ({conn:.1f}/100) limits continuous pedestrian corridor reach.")
+            reasons_against.append("Street connectivity does not measure footpath width, encroachments, or actual pedestrian footfall.")
 
     elif iid == "community_cooling_centres_heat_preparedness":
-        if exp is None or haz is None or sens is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required population exposure, heat hazard, or sensitivity indicator is unavailable.")
-        elif exp >= 60.0 and haz >= 50.0 and (
-            sens >= 60.0
-            or (hosp_m is not None and hosp_m > 1000.0)
-            or (park_m is not None and park_m > 800.0)
-        ):
-            cat = "Strong candidate"
-            reasons_for.append(
-                f"High population exposure ({exp:.1f}/100) and heat hazard ({haz:.1f}/100) with "
-                f"surface sensitivity {sens:.1f}/100."
+        required_keys = ["population_exposure_score", "heat_hazard_score"]
+        optional_keys = ["nearest_hospital_walk_m", "nearest_park_walk_m"]
+        if exp is not None and haz is not None:
+            pos_specs.append(("population_exposure_score", 0.35, _ramp(exp, 45.0, 98.0), f"Baseline population exposure ({exp:.1f}/100)."))
+            if hosp_m is not None:
+                pos_specs.append(("nearest_hospital_walk_m", 0.25, _ramp(hosp_m, 400.0, 2500.0), f"Walking distance to nearest hospital ({round(hosp_m)} m)."))
+            if park_m is not None:
+                pos_specs.append(("nearest_park_walk_m", 0.20, _ramp(park_m, 300.0, 1800.0), f"Walking distance to nearest park ({round(park_m)} m)."))
+            pos_specs.append(("heat_hazard_score", 0.20, _ramp(haz, 45.0, 75.0), f"CMIP6 heat hazard ({haz:.1f}/100)."))
+            if hosp_m is not None and park_m is not None and hosp_m < 650.0 and park_m < 450.0:
+                penalties.append(("nearest_hospital_walk_m", 15.0, f"Close proximity to both hospital ({round(hosp_m)} m) and park ({round(park_m)} m) reduces relative refuge deficit."))
+            strong_gate = exp >= 58.0 and (
+                (hosp_m is not None and hosp_m >= 950.0)
+                or (park_m is not None and park_m >= 750.0)
+                or (sens is not None and sens >= 65.0)
             )
-            if hosp_m is not None and hosp_m > 1000.0:
-                reasons_for.append(f"Longer walking distance to nearest hospital ({round(hosp_m)} m) strengthens case for local cooling refuges.")
-            if park_m is not None and park_m > 800.0:
-                reasons_for.append(f"Longer walking distance to nearest park ({round(park_m)} m) indicates limited outdoor cool-refuge proximity.")
-        elif exp >= 40.0 and haz >= 45.0:
-            cat = "Potential candidate"
-            reasons_for.append(
-                f"Moderate population exposure ({exp:.1f}/100) and heat hazard ({haz:.1f}/100) warrant seasonal heat-alert readiness."
-            )
-        else:
-            cat = "Limited suitability"
-            reasons_against.append(f"Lower baseline population exposure ({exp:.1f}/100) reduces priority for dedicated cooling centres.")
-        reasons_against.append("Requires local civic-building audit, power reliability check, and demographic vulnerability verification.")
+            if hosp_m is not None and hosp_m >= 950.0:
+                reasons_for.append(f"Longer hospital walk distance ({round(hosp_m)} m) with exposure {exp:.1f}/100 strengthens local cooling-refuge need.")
+            elif park_m is not None and park_m >= 750.0:
+                reasons_for.append(f"Longer park walk distance ({round(park_m)} m) with exposure {exp:.1f}/100 indicates outdoor refuge gap.")
+            elif exp >= 55.0:
+                reasons_for.append(f"Elevated population exposure ({exp:.1f}/100) and heat hazard ({haz:.1f}/100) support seasonal preparedness.")
+            else:
+                reasons_against.append(f"Lower baseline exposure ({exp:.1f}/100) reduces priority for dedicated cooling centres.")
+            reasons_against.append("Requires civic-building inventory, power reliability, and demographic vulnerability audit.")
 
     elif iid == "neighbourhood_parks_restoration":
-        if green is None or exp is None or haz is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required green cooling, exposure, or heat hazard indicator is unavailable.")
-        elif ((park_m is not None and park_m >= 800.0) or green < 30.0) and exp >= 50.0 and haz >= 50.0:
-            cat = "Strong candidate"
-            parts = [f"green cooling capacity {green:.1f}/100", f"exposure {exp:.1f}/100"]
+        required_keys = ["green_cooling_score", "population_exposure_score", "heat_hazard_score"]
+        optional_keys = ["nearest_park_walk_m", "built_up_fraction"]
+        if green is not None and exp is not None and haz is not None:
             if park_m is not None:
-                parts.append(f"nearest park walk {round(park_m)} m")
-            reasons_for.append(f"Clear vegetated cool-refuge gap: {', '.join(parts)}.")
-        elif green < 45.0 and haz >= 45.0:
-            cat = "Potential candidate"
-            reasons_for.append(f"Moderate green cooling capacity ({green:.1f}/100) supports upgrading existing neighbourhood green spaces.")
-        else:
-            cat = "Limited suitability"
-            reasons_against.append(
-                f"Existing green cooling ({green:.1f}/100) and park access are relatively strong; prioritize maintaining existing parks."
-            )
-        reasons_against.append("No cadastral land-ownership data exists to confirm vacant public land for new parks.")
+                pos_specs.append(("nearest_park_walk_m", 0.40, _ramp(park_m, 350.0, 2000.0), f"Park access gap ({round(park_m)} m nearest walk)."))
+            pos_specs.append(("green_cooling_score", 0.30, _inv_ramp(green, 10.0, 55.0), f"Low green cooling capacity ({green:.1f}/100)."))
+            pos_specs.append(("population_exposure_score", 0.20, _ramp(exp, 40.0, 95.0), f"Population exposure ({exp:.1f}/100)."))
+            pos_specs.append(("heat_hazard_score", 0.10, _ramp(haz, 40.0, 75.0), f"CMIP6 heat hazard ({haz:.1f}/100)."))
+            if park_m is not None and park_m < 450.0 and green > 40.0:
+                penalties.append(("green_cooling_score", 20.0, f"Existing park proximity ({round(park_m)} m) and green cooling ({green:.1f}/100) are already strong."))
+            if built is not None and built > 0.85:
+                pen = round(12.0 * _ramp(built, 0.85, 0.96), 1)
+                if pen > 0:
+                    penalties.append(("built_up_fraction", pen, f"Extreme built-up density ({built * 100:.1f}%) signals acute land scarcity for new parks."))
+            strong_gate = ((park_m is not None and park_m >= 800.0) or green < 28.0) and exp >= 48.0
+            if park_m is not None and park_m >= 800.0:
+                reasons_for.append(f"Park walking distance ({round(park_m)} m) and green cooling ({green:.1f}/100) show a clear cool-refuge gap.")
+            elif green < 30.0:
+                reasons_for.append(f"Low green cooling capacity ({green:.1f}/100) with exposure {exp:.1f}/100 supports pocket-park restoration.")
+            else:
+                reasons_against.append(f"Moderate/high green cooling ({green:.1f}/100) shifts focus to maintaining existing parks.")
+            reasons_against.append("No cadastral land-ownership dataset exists to confirm vacant public land for new parks.")
 
     elif iid == "passive_building_cooling":
-        if built is None or sens is None or exp is None or haz is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required built-up, sensitivity, exposure, or heat hazard indicator is unavailable.")
-        elif built >= 0.55 and sens >= 60.0 and exp >= 55.0:
-            cat = "Strong candidate"
-            reasons_for.append(
-                f"Dense built-up fabric ({built * 100:.1f}%), high surface heat sensitivity ({sens:.1f}/100), "
-                f"and high population exposure ({exp:.1f}/100)."
-            )
-        elif built >= 0.35 and sens >= 45.0:
-            cat = "Potential candidate"
-            reasons_for.append(f"Moderate built-up density ({built * 100:.1f}%) and sensitivity ({sens:.1f}/100).")
-        else:
-            cat = "Limited suitability"
-            reasons_against.append(f"Low built-up density ({built * 100:.1f}%) limits ward-wide building retrofit impact.")
-        reasons_against.append("Building height, envelope materials, and ventilation geometry are not measured in current datasets.")
+        required_keys = ["heat_sensitivity_score", "built_up_fraction", "population_exposure_score", "heat_hazard_score"]
+        if sens is not None and built is not None and exp is not None and haz is not None:
+            pos_specs.append(("heat_sensitivity_score", 0.40, _ramp(sens, 40.0, 90.0), f"Surface heat sensitivity ({sens:.1f}/100)."))
+            pos_specs.append(("built_up_fraction", 0.30, _ramp(built, 0.35, 0.90), f"Built-up density ({built * 100:.1f}%)."))
+            pos_specs.append(("population_exposure_score", 0.20, _ramp(exp, 40.0, 95.0), f"Population exposure ({exp:.1f}/100)."))
+            pos_specs.append(("heat_hazard_score", 0.10, _ramp(haz, 40.0, 75.0), f"CMIP6 heat hazard ({haz:.1f}/100)."))
+            if built < 0.35:
+                penalties.append(("built_up_fraction", 20.0, f"Low built-up share ({built * 100:.1f}%) limits building-retrofit scale."))
+            strong_gate = built >= 0.55 and sens >= 58.0
+            if strong_gate:
+                reasons_for.append(f"Dense built fabric ({built * 100:.1f}%) with high surface heat sensitivity ({sens:.1f}/100).")
+            else:
+                reasons_against.append(f"Moderate/low built-up ({built * 100:.1f}%) or sensitivity ({sens:.1f}/100) reduces ward-wide retrofit urgency.")
+            reasons_against.append("Building height, facade materials, and cross-ventilation geometry are not measured in current datasets.")
 
     elif iid == "blue_green_corridors_lake_restoration":
-        if water is None or green is None or haz is None or built is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required water, green cooling, heat hazard, or built-up indicator is unavailable.")
-        elif (water >= 0.015 and haz >= 50.0) or (green < 35.0 and 0.40 <= built <= 0.85 and haz >= 50.0):
-            cat = "Strong candidate"
+        required_keys = ["water_fraction", "built_up_fraction", "heat_sensitivity_score", "heat_hazard_score"]
+        if water is not None and built is not None and sens is not None and haz is not None:
+            pos_specs.append(("water_fraction", 0.50, _ramp(water, 0.005, 0.08), f"Mapped water-body presence ({water * 100:.2f}% water fraction)."))
+            pos_specs.append(("built_up_fraction", 0.20, _inv_ramp(built, 0.55, 0.95), f"Non-saturated corridor space ({built * 100:.1f}% built-up)."))
+            pos_specs.append(("heat_sensitivity_score", 0.15, _ramp(sens, 35.0, 85.0), f"Surface heat sensitivity ({sens:.1f}/100)."))
+            pos_specs.append(("heat_hazard_score", 0.15, _ramp(haz, 40.0, 75.0), f"CMIP6 heat hazard ({haz:.1f}/100)."))
+            if water < 0.005:
+                penalties.append(("water_fraction", 28.0, f"Negligible mapped surface water ({water * 100:.2f}%) precludes lake/blue-corridor restoration as a primary measure."))
+            strong_gate = water >= 0.015
             if water >= 0.015:
-                reasons_for.append(
-                    f"Existing water-body presence ({water * 100:.1f}% water fraction) under heat hazard {haz:.1f}/100 "
-                    "supports lake-buffer and blue-green corridor restoration."
-                )
+                reasons_for.append(f"Substantial mapped water presence ({water * 100:.2f}% fraction) supports lake-buffer and blue-green corridor restoration.")
+            elif water >= 0.005:
+                reasons_for.append(f"Minor surface water presence ({water * 100:.2f}%) may support localized drainage/bioswale links.")
             else:
-                reasons_for.append(
-                    f"Low green cooling ({green:.1f}/100) with moderate-high built-up ({built * 100:.1f}%) "
-                    "supports street-edge bioswales and rain-garden corridors."
-                )
-        elif haz >= 45.0 and built <= 0.90:
-            cat = "Potential candidate"
-            reasons_for.append(f"Heat hazard {haz:.1f}/100 supports localized rain gardens where drainage allows.")
-        else:
-            cat = "Limited suitability"
-            reasons_against.append(
-                f"Very high built-up density ({built * 100:.1f}%) with minimal water surface ({water * 100:.1f}%) "
-                "severely constrains large blue-green corridor footprints."
-            )
-        reasons_against.append("No hydrological drainage/flood-inundation model is included; watershed engineering audit is mandatory.")
+                reasons_against.append(f"Minimal mapped water ({water * 100:.2f}%); high heat alone does not justify new water infrastructure without hydrological evidence.")
+            reasons_against.append("No hydrological drainage or flood-inundation model is included; watershed audit is mandatory.")
 
     elif iid == "green_roofs_walls":
-        if built is None or tree is None or sens is None or haz is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required built-up, tree cover, sensitivity, or heat hazard indicator is unavailable.")
-        elif built >= 0.75 and tree < 0.15 and sens >= 65.0:
-            cat = "Strong candidate"
-            reasons_for.append(
-                f"Hyper-dense built-up ward ({built * 100:.1f}%) with very low tree cover ({tree * 100:.1f}%) "
-                f"and high sensitivity ({sens:.1f}/100), where vertical/roof greening complements constrained ground space."
-            )
-        elif built >= 0.55 and tree < 0.25 and haz >= 50.0:
-            cat = "Potential candidate"
-            reasons_for.append(
-                f"Substantial built-up share ({built * 100:.1f}%) and modest tree canopy ({tree * 100:.1f}%) "
-                "make public/institutional green roofs a secondary option."
-            )
-        else:
-            cat = "Limited suitability"
-            reasons_against.append(
-                f"Built-up ({built * 100:.1f}%) / tree cover ({tree * 100:.1f}%) profile favors simpler ground-level greening or cool roofs."
-            )
-        reasons_against.append("Requires structural load-bearing verification and dry-season irrigation; unsuitable for lightweight roofs.")
+        required_keys = ["built_up_fraction", "tree_cover_fraction", "heat_sensitivity_score"]
+        if built is not None and tree is not None and sens is not None:
+            pos_specs.append(("built_up_fraction", 0.45, _ramp(built, 0.60, 0.95), f"Hyper-dense built-up saturation ({built * 100:.1f}%)."))
+            pos_specs.append(("tree_cover_fraction", 0.35, _inv_ramp(tree, 0.02, 0.20), f"Severe ground-level canopy deficit ({tree * 100:.1f}% tree cover)."))
+            pos_specs.append(("heat_sensitivity_score", 0.20, _ramp(sens, 50.0, 90.0), f"Surface heat sensitivity ({sens:.1f}/100)."))
+            if built < 0.65:
+                penalties.append(("built_up_fraction", 20.0, f"Built-up share ({built * 100:.1f}%) favors simpler ground-level greening or cool roofs over structural green roofs."))
+            if tree >= 0.20:
+                penalties.append(("tree_cover_fraction", 15.0, f"Existing canopy ({tree * 100:.1f}%) reduces need for high-cost vertical/roof greening."))
+            strong_gate = built >= 0.78 and tree < 0.12
+            if strong_gate:
+                reasons_for.append(f"Hyper-dense ward ({built * 100:.1f}% built-up, {tree * 100:.1f}% trees) where roof/wall greening complements constrained ground space.")
+            else:
+                reasons_against.append(f"Built-up ({built * 100:.1f}%) / canopy ({tree * 100:.1f}%) profile favors simpler cool roofs or ground-level greening.")
+            reasons_against.append("Requires structural load-bearing verification and dry-season irrigation; unsuitable for lightweight roofs.")
 
     elif iid == "shaded_transit_public_spaces":
-        if exp is None or haz is None or conn is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required population exposure, heat hazard, or street connectivity indicator is unavailable.")
-        elif exp >= 60.0 and haz >= 50.0 and conn >= 50.0:
-            cat = "Strong candidate"
-            reasons_for.append(
-                f"High population exposure ({exp:.1f}/100), heat hazard ({haz:.1f}/100), and "
-                f"street connectivity ({conn:.1f}/100) indicate strong commuter/public-realm shade demand."
-            )
-        elif exp >= 40.0 and haz >= 45.0 and conn >= 30.0:
-            cat = "Potential candidate"
-            reasons_for.append(f"Moderate exposure ({exp:.1f}/100) and connectivity ({conn:.1f}/100) support targeted transit-stop shelters.")
-        else:
-            cat = "Limited suitability"
-            reasons_against.append("Lower exposure or street connectivity limits ward-wide transit-shelter priority.")
-        reasons_against.append("Transit ridership volumes and existing bus-shelter inventories are not measured here.")
+        required_keys = ["network_connectivity_score", "population_exposure_score", "heat_hazard_score"]
+        optional_keys = ["predicted_delta_lst_c", "tree_cover_fraction"]
+        if conn is not None and exp is not None and haz is not None:
+            pos_specs.append(("network_connectivity_score", 0.35, _ramp(conn, 45.0, 95.0), f"Street connectivity ({conn:.1f}/100)."))
+            pos_specs.append(("population_exposure_score", 0.35, _ramp(exp, 45.0, 95.0), f"Population exposure ({exp:.1f}/100)."))
+            pos_specs.append(("heat_hazard_score", 0.15, _ramp(haz, 40.0, 75.0), f"CMIP6 heat hazard ({haz:.1f}/100)."))
+            if lst is not None:
+                pos_specs.append(("predicted_delta_lst_c", 0.15, _ramp(lst, -0.5, 3.0), f"Daytime Track B ΔLST ({lst:+.2f} °C)."))
+            if conn < 40.0:
+                penalties.append(("network_connectivity_score", 20.0, f"Low street connectivity ({conn:.1f}/100) limits transit-node concentration."))
+            if tree is not None and tree > 0.32:
+                penalties.append(("tree_cover_fraction", 12.0, f"Higher existing canopy ({tree * 100:.1f}%) already shades many public spaces."))
+            strong_gate = conn >= 55.0 and exp >= 60.0
+            if strong_gate:
+                reasons_for.append(f"High connectivity ({conn:.1f}/100) and exposure ({exp:.1f}/100) indicate strong commuter-shelter demand.")
+            else:
+                reasons_against.append(f"Connectivity ({conn:.1f}/100) or exposure ({exp:.1f}/100) indicates targeted rather than ward-wide transit shelters.")
+            reasons_against.append("Actual bus/metro ridership volumes and existing shelter inventories are not measured here.")
 
     elif iid == "cool_pavements_targeted":
-        if built is None or sens is None or haz is None:
-            cat = "Insufficient data"
-            reasons_against.append("Required built-up, heat sensitivity, or heat hazard indicator is unavailable.")
-        elif built >= 0.55 and sens >= 60.0 and haz >= 50.0:
-            # Deliberately capped at Potential candidate pending canyon/glare audit
+        required_keys = ["built_up_fraction", "heat_sensitivity_score", "heat_hazard_score"]
+        optional_keys = ["predicted_delta_lst_c"]
+        max_cap_category = "Potential candidate"
+        max_cap_score = 64.0
+        if built is not None and sens is not None and haz is not None:
+            pos_specs.append(("built_up_fraction", 0.35, _ramp(built, 0.45, 0.90), f"Impervious/built-up context ({built * 100:.1f}%)."))
+            if lst is not None:
+                pos_specs.append(("predicted_delta_lst_c", 0.35, _ramp(lst, 0.0, 3.5), f"Daytime Track B surface anomaly ({lst:+.2f} °C)."))
+            pos_specs.append(("heat_sensitivity_score", 0.30, _ramp(sens, 45.0, 90.0), f"Surface heat sensitivity ({sens:.1f}/100)."))
+            penalties.append(("built_up_fraction", 8.0, "Reflective pavement canyon-glare and pedestrian radiant-heat trade-off (capped at Potential)."))
+            if built >= 0.55 and sens >= 55.0:
+                reasons_for.append(f"High impervious/built-up share ({built * 100:.1f}%) and sensitivity ({sens:.1f}/100) warrant selective open-plaza screening.")
+            else:
+                reasons_against.append(f"Lower impervious share ({built * 100:.1f}%) or sensitivity ({sens:.1f}/100) makes pavement resurfacing low priority.")
+            reasons_against.append("Capped at 'Potential candidate': reflective pavements can increase pedestrian radiant heat in narrow street canyons; canyon audit mandatory.")
+
+    confidence, conf_rationale = _compute_evidence_confidence(
+        snap,
+        required_keys,
+        optional_keys,
+        is_small_ward=is_small_ward,
+        ward_completeness=ward_completeness,
+    )
+
+    missing_req = [k for k in required_keys if k not in snap or snap[k].value is None]
+    if missing_req or not pos_specs:
+        cat: SuitabilityCategory = "Insufficient data"
+        score: float | None = None
+        reasons_against.insert(
+            0,
+            f"Required ward indicator(s) unavailable ({', '.join(missing_req)}); missing data is never coerced to zero.",
+        )
+    else:
+        total_w = sum(w for _, w, _, _ in pos_specs)
+        raw_pos = 0.0
+        for key, w, norm_val, rat in pos_specs:
+            eff_w = w / total_w if total_w > 0 else 0.0
+            contrib = round(100.0 * eff_w * norm_val, 1)
+            raw_pos += contrib
+            ind = snap.get(key)
+            factors.append(
+                InterventionScoreFactor(
+                    indicator_key=key,
+                    label=ind.label if ind else key,
+                    value=ind.value if ind else None,
+                    unit=ind.unit if ind else "",
+                    weight=round(eff_w, 3),
+                    direction="positive",
+                    contribution=contrib,
+                    rationale=rat,
+                )
+            )
+        total_pen = 0.0
+        for key, pen_pts, rat in penalties:
+            total_pen += pen_pts
+            ind = snap.get(key)
+            factors.append(
+                InterventionScoreFactor(
+                    indicator_key=key,
+                    label=ind.label if ind else key,
+                    value=ind.value if ind else None,
+                    unit=ind.unit if ind else "",
+                    weight=0.0,
+                    direction="negative_penalty",
+                    contribution=-round(pen_pts, 1),
+                    rationale=rat,
+                )
+            )
+        score = round(max(0.0, min(100.0, raw_pos - total_pen)), 1)
+        if max_cap_score is not None:
+            score = min(score, max_cap_score)
+
+        if score >= 68.0 and strong_gate:
+            cat = "Strong candidate"
+        elif score >= 45.0:
             cat = "Potential candidate"
-            reasons_for.append(
-                f"High built-up ({built * 100:.1f}%) and surface sensitivity ({sens:.1f}/100) warrant "
-                "selective screening for open paved plazas/parking areas."
-            )
-            reasons_against.append(
-                "Capped at 'Potential candidate': reflective pavements can worsen pedestrian radiant heat "
-                "and glare in narrow street canyons; canyon aspect-ratio audit is mandatory."
-            )
         else:
             cat = "Limited suitability"
-            reasons_against.append(
-                f"Lower built-up ({built * 100:.1f}%) or sensitivity ({sens:.1f}/100) makes pavement resurfacing a low priority."
-            )
+
+        if max_cap_category == "Potential candidate" and cat == "Strong candidate":
+            cat = "Potential candidate"
 
     if is_small_ward:
         reasons_against.append(
-            "Small-ward caveat: ward area is smaller than one H3 r8 cell (~0.737 km²), so indicators are spatially smoothed."
+            "Small-ward caveat: ward area is smaller than one H3 r8 cell (~0.74 km²), so indicators are spatially smoothed."
         )
     if ward_completeness == "partial":
         reasons_against.append(
@@ -1328,11 +1495,15 @@ def evaluate_intervention_for_indicators(
         name=defn.name,
         category=defn.category,
         suitability_category=cat,
+        suitability_score=score,
         evidence_quality=defn.evidence_quality,
+        evidence_confidence=confidence,
+        evidence_confidence_rationale=conf_rationale,
         indicative_time_horizon=defn.indicative_time_horizon,
         indicative_complexity=defn.indicative_complexity,
         problem_addressed=defn.primary_climate_risk,
         supporting_indicators=supporting,
+        scoring_breakdown=factors,
         reasons_for_suitability=reasons_for,
         reasons_against_suitability=reasons_against,
         missing_information=missing_info,
@@ -1480,7 +1651,37 @@ def get_ward_interventions(
         )
         for defn in INTERVENTION_LIBRARY
     ]
-    assessments.sort(key=lambda a: (SUITABILITY_SORT_ORDER[a.suitability_category], a.name))
+    assessments.sort(
+        key=lambda a: (
+            SUITABILITY_SORT_ORDER[a.suitability_category],
+            -(a.suitability_score if a.suitability_score is not None else -1.0),
+            a.intervention_id,
+        )
+    )
+
+    # Populate concise lower_rank_explanation for non-top interventions so users & Advisor see why
+    if assessments:
+        top = assessments[0]
+        for idx, item in enumerate(assessments):
+            if idx == 0:
+                continue
+            neg = next(
+                (f for f in item.scoring_breakdown if f.direction == "negative_penalty"),
+                None,
+            )
+            if item.suitability_category == "Insufficient data":
+                expl = "Ranked lower because required ward indicators are unavailable."
+            elif neg is not None:
+                expl = (
+                    f"Ranked below {top.name} ({top.suitability_score}/100) due to lower indicator alignment "
+                    f"({item.suitability_score}/100) and penalty: {neg.rationale}"
+                )
+            else:
+                expl = (
+                    f"Ranked below {top.name} ({top.suitability_score}/100) due to weaker indicator alignment "
+                    f"({item.suitability_score}/100) for this ward's land-cover and exposure profile."
+                )
+            assessments[idx] = item.model_copy(update={"lower_rank_explanation": expl})
 
     counts = {
         "Strong candidate": 0,
@@ -1648,12 +1849,20 @@ def compare_intervention_across_wards(
                 is_small_ward_sub_h3_r8=ap_w.is_small_ward_sub_h3_r8,
                 ward_data_completeness=ap_w.data_completeness,
                 suitability_category=assessment.suitability_category,
+                suitability_score=assessment.suitability_score,
+                evidence_confidence=assessment.evidence_confidence,
                 primary_reason=primary_reason,
                 priority_category_context=ap_w.priority_category,
             )
         )
 
-    rows.sort(key=lambda r: (SUITABILITY_SORT_ORDER[r.suitability_category], r.ward_name))
+    rows.sort(
+        key=lambda r: (
+            SUITABILITY_SORT_ORDER[r.suitability_category],
+            -(r.suitability_score if r.suitability_score is not None else -1.0),
+            r.ward_name,
+        )
+    )
 
     return CrossWardInterventionComparisonResponse(
         intervention_id=defn.intervention_id,

@@ -154,28 +154,88 @@ export default function WardInterventionsSection({
                     <p className="mt-0.5 font-mono text-[10px] text-slate-400">
                       {item.category} · {formatTimeHorizonLabel(item.indicative_time_horizon)} (indicative) ·{" "}
                       <span className={evidenceBadgeClass(item.evidence_quality)}>
-                        Evidence: {item.evidence_quality}
+                        Confidence: {item.evidence_confidence ?? item.evidence_quality}
+                      </span>
+                      {" · "}
+                      <span className="text-amber-300/80">
+                        Feasibility: Unverified
                       </span>
                     </p>
                   </div>
-                  <span
-                    className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-wider ${suitabilityBadgeClass(
-                      item.suitability_category,
-                    )}`}
-                  >
-                    {item.suitability_category}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {typeof item.suitability_score === "number" ? (
+                      <span
+                        title={item.suitability_score_note}
+                        className="rounded border border-slate-700 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-100"
+                      >
+                        {item.suitability_score.toFixed(1)}
+                      </span>
+                    ) : null}
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-wider ${suitabilityBadgeClass(
+                        item.suitability_category,
+                      )}`}
+                    >
+                      {item.suitability_category}
+                    </span>
+                  </div>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-4 text-slate-300">
                   {primaryReason}
                 </p>
+                {item.lower_rank_explanation ? (
+                  <p className="mt-1 text-[10px] leading-4 text-slate-400">
+                    {item.lower_rank_explanation}
+                  </p>
+                ) : null}
                 <p className="mt-1 font-mono text-[10px] text-slate-500 group-open:hidden">
-                  Click to inspect evidence, constraints &amp; missing feasibility data →
+                  Click to inspect score breakdown, constraints &amp; missing feasibility data →
                 </p>
               </summary>
 
               {/* Expanded Evidence & Implementation Details */}
               <div className="mt-3 space-y-2.5 border-t border-slate-800/70 pt-2.5 text-[11px] leading-4">
+                {/* Explicit Separation: Confidence & Feasibility */}
+                {item.evidence_confidence_rationale ? (
+                  <div className="rounded border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-[10px] text-slate-300">
+                    <p>
+                      <strong className="text-slate-100">Evidence confidence ({item.evidence_confidence}):</strong>{" "}
+                      {item.evidence_confidence_rationale}
+                    </p>
+                    <p className="mt-0.5 text-amber-200/85">
+                      <strong>Implementation feasibility:</strong> Unverified — requires local site, tenure, and engineering audits.
+                    </p>
+                  </div>
+                ) : null}
+
+                {/* Transparent Intervention-Specific Score Breakdown */}
+                {item.scoring_breakdown && item.scoring_breakdown.length > 0 ? (
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                      Intervention-Specific Score Breakdown
+                    </p>
+                    <ul className="mt-1 space-y-1 text-[10px]">
+                      {item.scoring_breakdown.map((f, idx) => (
+                        <li
+                          key={`${f.indicator_key}-${idx}`}
+                          className="flex items-start justify-between gap-2 rounded bg-slate-950/60 px-2 py-1"
+                        >
+                          <span className="text-slate-300">{f.rationale}</span>
+                          <span
+                            className={`shrink-0 font-mono font-semibold tabular-nums ${
+                              f.direction === "negative_penalty"
+                                ? "text-rose-300"
+                                : "text-emerald-300"
+                            }`}
+                          >
+                            {f.contribution >= 0 ? `+${f.contribution.toFixed(1)}` : f.contribution.toFixed(1)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
                 {/* Supporting Ward Indicators */}
                 <div>
                   <p className="font-mono text-[10px] uppercase tracking-wider text-slate-400">

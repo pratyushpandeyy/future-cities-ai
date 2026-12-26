@@ -15,7 +15,19 @@ export type SuitabilityCategory =
   | "Insufficient data";
 
 export type EvidenceQuality = "high" | "moderate" | "limited";
+export type EvidenceConfidence = "high" | "moderate" | "low";
 export type TimeHorizon = "short_term" | "medium_term" | "long_term";
+
+export interface InterventionScoreFactor {
+  indicator_key: string;
+  label: string;
+  value: number | null;
+  unit: string;
+  weight: number;
+  direction: "positive" | "negative_penalty";
+  contribution: number;
+  rationale: string;
+}
 
 export interface InterventionEvidenceSource {
   title: string;
@@ -41,13 +53,21 @@ export interface WardInterventionAssessment {
   name: string;
   category: InterventionCategory;
   suitability_category: SuitabilityCategory;
+  suitability_score?: number | null;
+  suitability_score_note?: string;
   evidence_quality: EvidenceQuality;
+  evidence_confidence?: EvidenceConfidence;
+  evidence_confidence_rationale?: string;
+  implementation_feasibility_status?: "unverified_requires_site_audit";
+  implementation_feasibility_note?: string;
   indicative_time_horizon: TimeHorizon;
   indicative_complexity: string;
   problem_addressed: string;
   supporting_indicators: SupportingIndicatorEvidence[];
+  scoring_breakdown?: InterventionScoreFactor[];
   reasons_for_suitability: string[];
   reasons_against_suitability: string[];
+  lower_rank_explanation?: string | null;
   missing_information: string[];
   implementation_considerations: {
     implementation_requirements?: string[];
@@ -108,7 +128,7 @@ export async function fetchWardInterventions(
   return fetchBackendJson<WardInterventionsResponse>(
     `/api/interventions/wards/${encodeURIComponent(wardUid)}${query ? `?${query}` : ""}`,
     { method: "GET" },
-    { cacheTtlMs: 300_000, timeoutMs: 45_000, ...options },
+    { cacheTtlMs: 300_000, timeoutMs: 60_000, ...options },
   );
 }
 
@@ -154,7 +174,7 @@ export async function fetchCrossWardInterventionComparison(
   return fetchBackendJson<CrossWardInterventionComparisonResponse>(
     `/api/interventions/compare?${qs.toString()}`,
     { method: "GET" },
-    { cacheTtlMs: 300_000, timeoutMs: 45_000, ...options },
+    { cacheTtlMs: 300_000, timeoutMs: 60_000, ...options },
   );
 }
 
