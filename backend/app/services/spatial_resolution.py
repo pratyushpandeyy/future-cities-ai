@@ -39,6 +39,29 @@ def resolve_spatial_context(query: str) -> SpatialResolutionResponse:
     else:
         notes.append("No climate grid sample was available; formula fallback is required.")
 
+    # Stage 14.1: Enrich spatial resolution notes with unified PostGIS / Python point-in-polygon hierarchy
+    try:
+        from app.services.postgis_spatial_resolver import resolve_point_geography
+
+        pt_res = resolve_point_geography(location.latitude, location.longitude)
+        if pt_res.within_supported_coverage:
+            ward_str = (
+                f"GBA Ward {pt_res.gba_ward.primary.unit_name} ({pt_res.gba_ward.primary.unit_id})"
+                if pt_res.gba_ward.primary
+                else "Outside GBA municipal wards"
+            )
+            h3_str = pt_res.h3_r8_cell.h3_index if pt_res.h3_r8_cell else "none"
+            notes.append(
+                f"Point hierarchy [{pt_res.resolution_backend}, {pt_res.query_latency_ms:.2f} ms]: "
+                f"{ward_str}; H3 r8={h3_str}."
+            )
+        else:
+            notes.append(
+                f"Point hierarchy [{pt_res.resolution_backend}]: coordinate outside Bengaluru supported coverage."
+            )
+    except Exception:
+        pass
+
     return SpatialResolutionResponse(
         input_query=cleaned_query,
         place_id=place_id,

@@ -1,0 +1,31 @@
+{
+  "asset_version": "v1",
+  "stage": "Stage 14.3 \u2014 PostGIS Proximity & Infrastructure Intelligence",
+  "generated_at_utc": "2026-12-26T16:29:41.229407+00:00",
+  "total_facilities": 5861,
+  "named_facilities": 3005,
+  "inside_gba_wards": 5004,
+  "counts_by_category": {
+    "air_quality_station": 11,
+    "healthcare": 2267,
+    "park": 3583
+  },
+  "counts_by_subtype": {
+    "caaqms_station": 11,
+    "clinic": 1074,
+    "hospital": 1193,
+    "park": 1981,
+    "garden": 678,
+    "playground": 391,
+    "recreation_ground": 532,
+    "nature_reserve": 1
+  },
+  "distance_disclaimer": "Facility points support straight-line geodesic proximity queries (PostGIS Geography / PyProj Geod). They do NOT replace Stage 3 NetworkX pedestrian walking-network accessibility.",
+  "files": {
+    "bengaluru_infrastructure_points_v1.parquet": {
+      "rows": 5861,
+      "bytes": 252970,
+      "sha256": "80d1883315cdb9c5cf0f5499155402ba04b69c761bb72821faa36fb4ff47026d"
+    }
+  }
+}

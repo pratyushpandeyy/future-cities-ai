@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Integer, JSON, String
+from geoalchemy2 import Geography, Geometry
+from sqlalchemy import Boolean, DateTime, Float, Index, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -184,5 +185,95 @@ class SavedScenario(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.utcnow,
+        nullable=False,
+    )
+
+
+class SpatialAdminUnit(Base):
+    """Stage 14.1: PostGIS-indexed canonical administrative polygons across all 5 Bengaluru tiers."""
+
+    __tablename__ = "spatial_admin_units"
+    __table_args__ = (
+        UniqueConstraint("admin_level", "unit_id", name="uq_spatial_admin_level_unit_id"),
+        Index("ix_spatial_admin_units_geom_gist", "geom", postgresql_using="gist"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    admin_level: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    unit_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    unit_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    corporation: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    parent_district: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    parent_taluk: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    parent_block: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    area_km2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source: Mapped[str] = mapped_column(String(255), nullable=False)
+    properties_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    geom: Mapped[object] = mapped_column(
+        Geometry(geometry_type="MULTIPOLYGON", srid=4326, spatial_index=False),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+        nullable=False,
+    )
+
+
+class SpatialH3Cell(Base):
+    """Stage 14.1: PostGIS-indexed canonical Bengaluru H3 resolution-8 cell polygons."""
+
+    __tablename__ = "spatial_h3_cells"
+    __table_args__ = (
+        Index("ix_spatial_h3_cells_geom_gist", "geom", postgresql_using="gist"),
+    )
+
+    h3_index: Mapped[str] = mapped_column(String(32), primary_key=True)
+    h3_resolution: Mapped[int] = mapped_column(Integer, nullable=False, default=8)
+    centroid_latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    centroid_longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    area_km2: Mapped[float] = mapped_column(Float, nullable=False)
+    is_inside_gba: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    source: Mapped[str] = mapped_column(String(128), nullable=False)
+    geom: Mapped[object] = mapped_column(
+        Geometry(geometry_type="POLYGON", srid=4326, spatial_index=False),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+        nullable=False,
+    )
+
+
+class SpatialInfrastructurePoint(Base):
+    """Stage 14.3: PostGIS Geography-indexed Bengaluru infrastructure inventory (parks, healthcare, AQ stations)."""
+
+    __tablename__ = "spatial_infrastructure_points"
+    __table_args__ = (
+        Index("ix_spatial_infrastructure_points_geog_gist", "geog", postgresql_using="gist"),
+    )
+
+    facility_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    subtype: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    operator: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    h3_r8_index: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    gba_ward_uid: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(255), nullable=False)
+    attributes_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    geog: Mapped[object] = mapped_column(
+        Geography(geometry_type="POINT", srid=4326, spatial_index=False),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
         nullable=False,
     )
