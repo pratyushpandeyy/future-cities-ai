@@ -22,6 +22,9 @@ import {
 } from "@/lib/api";
 import WardAdaptationPrioritySection from "@/components/explore/WardAdaptationPrioritySection";
 import WardInterventionsSection from "@/components/explore/WardInterventionsSection";
+import MultiHazardContextSection from "@/components/explore/MultiHazardContextSection";
+import HistoricalDayNightHeatSection from "@/components/explore/HistoricalDayNightHeatSection";
+import EvidenceQualityStrip from "@/components/explore/EvidenceQualityStrip";
 
 interface WardContextDrawerProps {
   wardUid: string;
@@ -303,6 +306,44 @@ export default function WardContextDrawer({
           </p>
         ) : metrics ? (
           <>
+            {/* Evidence Quality & Uncertainty Strip */}
+            <div className="py-3">
+              <EvidenceQualityStrip
+                evidenceTypes={[
+                  "Normative Index",
+                  "Projected Climate",
+                  "Modelled ML",
+                  "Measured Remote Sensing",
+                  "Proxy",
+                ]}
+                coverageFraction={
+                  metrics.vulnerability.composite_vulnerability
+                    .valid_area_coverage_fraction
+                }
+                completenessStatus={
+                  priorityDetail?.data_completeness ??
+                  metrics.vulnerability.composite_vulnerability
+                    .completeness_status
+                }
+                isSmallWard={isSmallWard}
+                rankingRobustness={
+                  priorityDetail?.sensitivity_summary?.ranking_robustness ??
+                  null
+                }
+                p10Rank={priorityDetail?.sensitivity_summary?.p10_rank ?? null}
+                p90Rank={priorityDetail?.sensitivity_summary?.p90_rank ?? null}
+                top20Frequency={
+                  priorityDetail?.sensitivity_summary?.top20_frequency ?? null
+                }
+                cmip6TmaxMedian={metrics.cmip6.tmax_c.value}
+                cmip6TmaxMin={metrics.cmip6.tmax_c.ensemble_min ?? null}
+                cmip6TmaxMax={metrics.cmip6.tmax_c.ensemble_max ?? null}
+                cmip6GcmCount={metrics.cmip6.is_ensemble ? 3 : 1}
+                includeTrackBNote={true}
+                variant="compact"
+              />
+            </div>
+
             {/* 0. Adaptation Priority Index & Sensitivity Analysis */}
             <WardAdaptationPrioritySection
               detail={priorityDetail}
@@ -314,6 +355,20 @@ export default function WardContextDrawer({
             <WardInterventionsSection
               data={interventionsData}
               loading={interventionsLoading}
+              variant="compact"
+            />
+
+            {/* 0c. Integrated Heat & Air-Quality Context (Stage 12.8) */}
+            <MultiHazardContextSection
+              wardUid={wardUid}
+              scenario={scenario}
+              variant="compact"
+            />
+
+            {/* 0d. Historical Day/Night Satellite LST (Stage 13 — NASA VIIRS VNP21A2.002) */}
+            <HistoricalDayNightHeatSection
+              scope="gba_ward"
+              unitId={wardUid}
               variant="compact"
             />
 

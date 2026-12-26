@@ -1,0 +1,506 @@
+{
+  "generated_at_utc": "2026-12-26T11:04:03.023740+00:00",
+  "product": "NASA VIIRS VNP21A2 Version 2 (8-Day 1 km Day/Night LST&E, TES algorithm)",
+  "doi": "https://doi.org/10.5067/VIIRS/VNP21A2.002",
+  "window": {
+    "start_date": "2021-01-01",
+    "end_date": "2025-12-31",
+    "composite_count": 229,
+    "years": [
+      2021,
+      2022,
+      2023,
+      2024,
+      2025
+    ]
+  },
+  "metro_summary": {
+    "h3_cell_count": 4752,
+    "unique_native_viirs_pixels": 4217,
+    "day_lst_median_c": 38.11,
+    "night_lst_median_c": 19.23,
+    "day_night_diff_median_c": 18.975,
+    "paired_day_night_diff_median_c": 20.78,
+    "mean_day_valid_fraction": 0.3879,
+    "mean_night_valid_fraction": 0.5976,
+    "mean_day_cloud_masked_fraction": 0.1889,
+    "mean_night_cloud_masked_fraction": 0.2303,
+    "median_day_overpass_local_hr": 13.2,
+    "median_night_overpass_local_hr": 1.4,
+    "persistent_day_warmth_cells": 482,
+    "persistent_night_warmth_cells": 942,
+    "persistent_both_warmth_cells": 24
+  },
+  "gba_ward_summary": {
+    "ward_count": 369,
+    "small_wards_sub_viirs_1km_count": 143,
+    "day_lst_median_c": 36.834,
+    "night_lst_median_c": 21.291,
+    "day_night_diff_median_c": 15.562,
+    "persistent_both_warmth_wards": 32
+  },
+  "seasonal_summary": [
+    {
+      "season_key": "winter",
+      "season_label": "Winter (Dec-Feb)",
+      "metro_day_median_c": 36.17,
+      "metro_night_median_c": 16.59,
+      "metro_day_night_diff_c": 19.73,
+      "gba_day_median_c": 34.605,
+      "gba_night_median_c": 19.005,
+      "mean_day_valid_fraction": 0.8111,
+      "mean_night_valid_fraction": 0.918
+    },
+    {
+      "season_key": "pre_monsoon",
+      "season_label": "Pre-Monsoon (Mar-May)",
+      "metro_day_median_c": 43.61,
+      "metro_night_median_c": 22.01,
+      "metro_day_night_diff_c": 21.635,
+      "gba_day_median_c": 41.334,
+      "gba_night_median_c": 24.418,
+      "mean_day_valid_fraction": 0.5088,
+      "mean_night_valid_fraction": 0.7638
+    },
+    {
+      "season_key": "monsoon",
+      "season_label": "Monsoon (Jun-Sep)",
+      "metro_day_median_c": 37.13,
+      "metro_night_median_c": 21.27,
+      "metro_day_night_diff_c": 15.86,
+      "gba_day_median_c": 38.194,
+      "gba_night_median_c": 21.923,
+      "mean_day_valid_fraction": 0.0454,
+      "mean_night_valid_fraction": 0.2623
+    },
+    {
+      "season_key": "post_monsoon",
+      "season_label": "Post-Monsoon (Oct-Nov)",
+      "metro_day_median_c": 32.69,
+      "metro_night_median_c": 18.71,
+      "metro_day_night_diff_c": 13.9,
+      "gba_day_median_c": 34.654,
+      "gba_night_median_c": 21.083,
+      "mean_day_valid_fraction": 0.2453,
+      "mean_night_valid_fraction": 0.5436
+    }
+  ],
+  "descriptive_correlations_h3_r8": {
+    "day_lst_median_c": {
+      "built_up_fraction": {
+        "label": "ESA WorldCover 2021 Built-Up Fraction",
+        "n": 4738,
+        "spearman_r": -0.2531,
+        "pearson_r": -0.2581
+      },
+      "tree_cover_fraction": {
+        "label": "ESA WorldCover 2021 Tree-Cover Fraction",
+        "n": 4738,
+        "spearman_r": -0.5428,
+        "pearson_r": -0.529
+      },
+      "water_fraction": {
+        "label": "ESA WorldCover 2021 Water Fraction",
+        "n": 4738,
+        "spearman_r": -0.1173,
+        "pearson_r": -0.2524
+      },
+      "population_density_per_km2": {
+        "label": "WorldPop 2020 Population Density",
+        "n": 4737,
+        "spearman_r": -0.152,
+        "pearson_r": -0.1897
+      },
+      "track_b_delta_lst_c": {
+        "label": "Landsat Track B Daytime \u0394LST (2021-2025)",
+        "n": 4702,
+        "spearman_r": 0.7333,
+        "pearson_r": 0.7399
+      },
+      "cmip6_heat_hazard": {
+        "label": "CMIP6 Macro Heat Hazard (SSP2-4.5, 2050 Apr)",
+        "n": 4752,
+        "spearman_r": 0.1169,
+        "pearson_r": 0.0629
+      }
+    },
+    "night_lst_median_c": {
+      "built_up_fraction": {
+        "label": "ESA WorldCover 2021 Built-Up Fraction",
+        "n": 4738,
+        "spearman_r": 0.5765,
+        "pearson_r": 0.7449
+      },
+      "tree_cover_fraction": {
+        "label": "ESA WorldCover 2021 Tree-Cover Fraction",
+        "n": 4738,
+        "spearman_r": 0.2072,
+        "pearson_r": 0.1428
+      },
+      "water_fraction": {
+        "label": "ESA WorldCover 2021 Water Fraction",
+        "n": 4738,
+        "spearman_r": 0.1308,
+        "pearson_r": 0.1578
+      },
+      "population_density_per_km2": {
+        "label": "WorldPop 2020 Population Density",
+        "n": 4737,
+        "spearman_r": 0.2515,
+        "pearson_r": 0.4938
+      },
+      "track_b_delta_lst_c": {
+        "label": "Landsat Track B Daytime \u0394LST (2021-2025)",
+        "n": 4702,
+        "spearman_r": -0.5329,
+        "pearson_r": -0.5495
+      },
+      "cmip6_heat_hazard": {
+        "label": "CMIP6 Macro Heat Hazard (SSP2-4.5, 2050 Apr)",
+        "n": 4752,
+        "spearman_r": 0.108,
+        "pearson_r": 0.1029
+      }
+    },
+    "day_night_diff_c": {
+      "built_up_fraction": {
+        "label": "ESA WorldCover 2021 Built-Up Fraction",
+        "n": 4738,
+        "spearman_r": -0.4379,
+        "pearson_r": -0.5257
+      },
+      "tree_cover_fraction": {
+        "label": "ESA WorldCover 2021 Tree-Cover Fraction",
+        "n": 4738,
+        "spearman_r": -0.4894,
+        "pearson_r": -0.4489
+      },
+      "water_fraction": {
+        "label": "ESA WorldCover 2021 Water Fraction",
+        "n": 4738,
+        "spearman_r": -0.1338,
+        "pearson_r": -0.2549
+      },
+      "population_density_per_km2": {
+        "label": "WorldPop 2020 Population Density",
+        "n": 4737,
+        "spearman_r": -0.2285,
+        "pearson_r": -0.3623
+      },
+      "track_b_delta_lst_c": {
+        "label": "Landsat Track B Daytime \u0394LST (2021-2025)",
+        "n": 4702,
+        "spearman_r": 0.7789,
+        "pearson_r": 0.79
+      },
+      "cmip6_heat_hazard": {
+        "label": "CMIP6 Macro Heat Hazard (SSP2-4.5, 2050 Apr)",
+        "n": 4752,
+        "spearman_r": 0.027,
+        "pearson_r": -0.0011
+      }
+    }
+  },
+  "top_night_lst_wards": [
+    {
+      "gba_ward_uid": "west_077",
+      "ward_name": "Maruthi Mandira Ward",
+      "corporation": "West",
+      "day_lst_median_c": 37.476,
+      "night_lst_median_c": 22.484,
+      "day_night_diff_c": 14.992,
+      "unique_viirs_pixel_count": 5,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_075",
+      "ward_name": "Marenahalli West",
+      "corporation": "West",
+      "day_lst_median_c": 37.766,
+      "night_lst_median_c": 22.461,
+      "day_night_diff_c": 15.305,
+      "unique_viirs_pixel_count": 4,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_045",
+      "ward_name": "Shakthi Ganapathi Nagara",
+      "corporation": "West",
+      "day_lst_median_c": 37.785,
+      "night_lst_median_c": 22.351,
+      "day_night_diff_c": 15.434,
+      "unique_viirs_pixel_count": 4,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_082",
+      "ward_name": "Attigupe",
+      "corporation": "West",
+      "day_lst_median_c": 37.661,
+      "night_lst_median_c": 22.324,
+      "day_night_diff_c": 15.337,
+      "unique_viirs_pixel_count": 6,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_044",
+      "ward_name": "Shankar Mutt",
+      "corporation": "West",
+      "day_lst_median_c": 37.66,
+      "night_lst_median_c": 22.312,
+      "day_night_diff_c": 15.348,
+      "unique_viirs_pixel_count": 4,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_078",
+      "ward_name": "Anubhava Nagara",
+      "corporation": "West",
+      "day_lst_median_c": 37.5,
+      "night_lst_median_c": 22.297,
+      "day_night_diff_c": 15.204,
+      "unique_viirs_pixel_count": 4,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_076",
+      "ward_name": "Moodalapalya",
+      "corporation": "West",
+      "day_lst_median_c": 37.464,
+      "night_lst_median_c": 22.289,
+      "day_night_diff_c": 15.175,
+      "unique_viirs_pixel_count": 3,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_092",
+      "ward_name": "Muneshwara Block",
+      "corporation": "West",
+      "day_lst_median_c": 37.211,
+      "night_lst_median_c": 22.273,
+      "day_night_diff_c": 14.938,
+      "unique_viirs_pixel_count": 6,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_093",
+      "ward_name": "Avalahalli",
+      "corporation": "West",
+      "day_lst_median_c": 37.51,
+      "night_lst_median_c": 22.22,
+      "day_night_diff_c": 15.291,
+      "unique_viirs_pixel_count": 4,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_100",
+      "ward_name": "Srinagar",
+      "corporation": "West",
+      "day_lst_median_c": 36.91,
+      "night_lst_median_c": 22.206,
+      "day_night_diff_c": 14.704,
+      "unique_viirs_pixel_count": 4,
+      "is_small_ward_sub_viirs_1km": true
+    }
+  ],
+  "top_day_lst_wards": [
+    {
+      "gba_ward_uid": "west_006",
+      "ward_name": "Shivapura",
+      "corporation": "West",
+      "day_lst_median_c": 39.255,
+      "night_lst_median_c": 20.486,
+      "day_night_diff_c": 18.77,
+      "unique_viirs_pixel_count": 9,
+      "is_small_ward_sub_viirs_1km": false
+    },
+    {
+      "gba_ward_uid": "west_009",
+      "ward_name": "Srigandhanagar",
+      "corporation": "West",
+      "day_lst_median_c": 39.056,
+      "night_lst_median_c": 21.311,
+      "day_night_diff_c": 17.745,
+      "unique_viirs_pixel_count": 4,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_008",
+      "ward_name": "Hegganahalli",
+      "corporation": "West",
+      "day_lst_median_c": 39.004,
+      "night_lst_median_c": 21.338,
+      "day_night_diff_c": 17.666,
+      "unique_viirs_pixel_count": 7,
+      "is_small_ward_sub_viirs_1km": false
+    },
+    {
+      "gba_ward_uid": "west_010",
+      "ward_name": "Sunkadakatte",
+      "corporation": "West",
+      "day_lst_median_c": 38.937,
+      "night_lst_median_c": 21.498,
+      "day_night_diff_c": 17.439,
+      "unique_viirs_pixel_count": 6,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_007",
+      "ward_name": "Rajagopala Nagara",
+      "corporation": "West",
+      "day_lst_median_c": 38.911,
+      "night_lst_median_c": 21.474,
+      "day_night_diff_c": 17.437,
+      "unique_viirs_pixel_count": 4,
+      "is_small_ward_sub_viirs_1km": false
+    },
+    {
+      "gba_ward_uid": "north_026",
+      "ward_name": "Samadhana Nagar",
+      "corporation": "North",
+      "day_lst_median_c": 38.711,
+      "night_lst_median_c": 21.423,
+      "day_night_diff_c": 17.288,
+      "unique_viirs_pixel_count": 6,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_004",
+      "ward_name": "Parvathi Nagar",
+      "corporation": "West",
+      "day_lst_median_c": 38.649,
+      "night_lst_median_c": 20.974,
+      "day_night_diff_c": 17.675,
+      "unique_viirs_pixel_count": 7,
+      "is_small_ward_sub_viirs_1km": false
+    },
+    {
+      "gba_ward_uid": "west_005",
+      "ward_name": "Rajeshwarinagar",
+      "corporation": "West",
+      "day_lst_median_c": 38.598,
+      "night_lst_median_c": 21.838,
+      "day_night_diff_c": 16.76,
+      "unique_viirs_pixel_count": 3,
+      "is_small_ward_sub_viirs_1km": true
+    },
+    {
+      "gba_ward_uid": "west_072",
+      "ward_name": "Kaveripura",
+      "corporation": "West",
+      "day_lst_median_c": 38.579,
+      "night_lst_median_c": 22.02,
+      "day_night_diff_c": 16.559,
+      "unique_viirs_pixel_count": 5,
+      "is_small_ward_sub_viirs_1km": false
+    },
+    {
+      "gba_ward_uid": "central_051",
+      "ward_name": "Old Guddadahalli",
+      "corporation": "Central",
+      "day_lst_median_c": 38.49,
+      "night_lst_median_c": 22.01,
+      "day_night_diff_c": 16.48,
+      "unique_viirs_pixel_count": 1,
+      "is_small_ward_sub_viirs_1km": true
+    }
+  ],
+  "smallest_diurnal_diff_warm_night_wards": [
+    {
+      "gba_ward_uid": "south_060",
+      "ward_name": "Bilekahalli",
+      "corporation": "South",
+      "day_lst_median_c": 35.225,
+      "night_lst_median_c": 21.794,
+      "day_night_diff_c": 13.431,
+      "unique_viirs_pixel_count": 10
+    },
+    {
+      "gba_ward_uid": "west_098",
+      "ward_name": "Ashoka Nagara",
+      "corporation": "West",
+      "day_lst_median_c": 36.199,
+      "night_lst_median_c": 22.147,
+      "day_night_diff_c": 14.052,
+      "unique_viirs_pixel_count": 4
+    },
+    {
+      "gba_ward_uid": "south_018",
+      "ward_name": "Viswamanava Kuvempu Ward",
+      "corporation": "South",
+      "day_lst_median_c": 36.041,
+      "night_lst_median_c": 21.977,
+      "day_night_diff_c": 14.064,
+      "unique_viirs_pixel_count": 7
+    },
+    {
+      "gba_ward_uid": "west_108",
+      "ward_name": "Ganesh Mandira Ward",
+      "corporation": "West",
+      "day_lst_median_c": 35.98,
+      "night_lst_median_c": 21.811,
+      "day_night_diff_c": 14.169,
+      "unique_viirs_pixel_count": 8
+    },
+    {
+      "gba_ward_uid": "south_061",
+      "ward_name": "Kodi Chikkanahalli",
+      "corporation": "South",
+      "day_lst_median_c": 36.006,
+      "night_lst_median_c": 21.833,
+      "day_night_diff_c": 14.173,
+      "unique_viirs_pixel_count": 7
+    },
+    {
+      "gba_ward_uid": "west_103",
+      "ward_name": "N.R Colony",
+      "corporation": "West",
+      "day_lst_median_c": 35.985,
+      "night_lst_median_c": 21.78,
+      "day_night_diff_c": 14.205,
+      "unique_viirs_pixel_count": 3
+    },
+    {
+      "gba_ward_uid": "south_017",
+      "ward_name": "N.S Palya",
+      "corporation": "South",
+      "day_lst_median_c": 35.984,
+      "night_lst_median_c": 21.764,
+      "day_night_diff_c": 14.221,
+      "unique_viirs_pixel_count": 5
+    },
+    {
+      "gba_ward_uid": "west_104",
+      "ward_name": "Thyagarajnagar",
+      "corporation": "West",
+      "day_lst_median_c": 36.259,
+      "night_lst_median_c": 21.993,
+      "day_night_diff_c": 14.266,
+      "unique_viirs_pixel_count": 5
+    },
+    {
+      "gba_ward_uid": "west_095",
+      "ward_name": "Swamy Vivekananda Ward",
+      "corporation": "West",
+      "day_lst_median_c": 36.499,
+      "night_lst_median_c": 22.177,
+      "day_night_diff_c": 14.322,
+      "unique_viirs_pixel_count": 5
+    },
+    {
+      "gba_ward_uid": "west_097",
+      "ward_name": "Srinivasa Nagara",
+      "corporation": "West",
+      "day_lst_median_c": 36.5,
+      "night_lst_median_c": 22.168,
+      "day_night_diff_c": 14.332,
+      "unique_viirs_pixel_count": 2
+    }
+  ],
+  "scientific_disclaimers": [
+    "Observational correlations do NOT establish causal effects.",
+    "VIIRS VNP21A2.002 LST is radiative skin temperature at ~926.6 m native resolution (~13:00-13:30 and ~01:00-01:30 LST), NOT 2m air temperature, UTCI, indoor temperature, or direct human thermal comfort.",
+    "Agreement or divergence between VIIRS (~1 km, ~13:30 LST, TES) and Landsat Track B (~100 m TIRS, ~10:30 LST, single-channel scene-relative \u0394LST) reflects differences in sensor, spatial scale, overpass time, and algorithm.",
+    "A smaller day-night LST difference does not by itself establish poor nighttime human thermal comfort."
+  ]
+}

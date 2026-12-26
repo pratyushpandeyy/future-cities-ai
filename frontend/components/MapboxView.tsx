@@ -19,6 +19,7 @@ import {
 import {
   buildAdaptationPriorityGeoJson,
   buildWardChoroplethGeoJson,
+  formatWalkDistanceMeters,
   isLstCellAvailable,
   joinUrbanGridWithAccessibilityScores,
   joinUrbanGridWithClimateHeatHazard,
@@ -26,8 +27,14 @@ import {
   joinUrbanGridWithVulnerabilityScores,
   normalizeDeltaLstToColorScore,
   type AdaptationPriorityWardsResponse,
+  type AdminBoundariesResponse,
+  type AdminUnitProperties,
+  type AirQualityOverviewResponse,
   type FullGridVulnerabilityLayerKey,
   type GbaCorporationName,
+  type HistoricalHeatGridScoresResponse,
+  type HistoricalHeatWardScoresResponse,
+  type MetroAdminLevelKey,
   type UrbanAccessibilityGridScoresResponse,
   type UrbanClimateResponse,
   type UrbanGridCell,
@@ -37,6 +44,27 @@ import {
   type UrbanWardBoundariesResponse,
   type UrbanWardGridScoresResponse,
 } from "@/lib/api";
+import {
+  DEFAULT_CONTEXT_OVERLAYS,
+  type BasemapMode,
+  type MapContextOverlayState,
+} from "@/components/map/mapLayerRegistry";
+import {
+  addCustomLayerForBasemap,
+  applyBasemapEnhancements,
+  applyStreetNetworkVisibility,
+  buildAnalyticalFillOpacityExpression,
+  getBasemapStyleUrl,
+  isStandardBasemap,
+  syncCameraForBasemap,
+} from "@/components/map/basemapManager";
+import { applyMorphologyLayers } from "@/components/map/morphologyLayerManager";
+import {
+  METRO_ADMIN_VISUAL_SPECS,
+  applyMetroAdminOverlays,
+  extractAdminUnitFromFeature,
+} from "@/components/map/metroAdminOverlayManager";
+import { applyAirQualityOverlays } from "@/components/map/airQualityOverlayManager";
 import {
   createRegionClimateSurface,
   type ClimateOverlayRenderModel,
@@ -95,6 +123,23 @@ interface MapboxViewProps {
   corporationFilter?: GbaCorporationName | null;
   selectedWardUid?: string | null;
   onSelectWard?: (wardUid: string) => void;
+  basemapMode?: BasemapMode;
+  contextOverlays?: MapContextOverlayState;
+  metroAdminBoundaries?: Partial<
+    Record<MetroAdminLevelKey, AdminBoundariesResponse>
+  >;
+  airQualityOverview?: AirQualityOverviewResponse | null;
+  viirsGridScores?: HistoricalHeatGridScoresResponse | null;
+  viirsWardScores?: HistoricalHeatWardScoresResponse | null;
+  selectedAdminUnitId?: string | null;
+  onSelectAdminUnit?: (unit: AdminUnitProperties) => void;
+  searchTarget?: {
+    name: string;
+    lat: number;
+    lon: number;
+    zoom?: number;
+    requestId: number;
+  } | null;
 }
 
 const MAPBOX_STYLE = "mapbox://styles/mapbox/dark-v11";
@@ -658,12 +703,18 @@ function extractUrbanH3LayerScore(
 const H3_LAYER_HOVER_TITLE: Record<UrbanH3LayerKey, string> = {
   adaptation_priority: "Adaptation Priority Index (API)",
   predicted_lst_anomaly: "Track B Surface ΔLST",
+  viirs_day_lst: "VIIRS Daytime LST (2021–2025)",
+  viirs_night_lst: "VIIRS Nighttime LST (2021–2025)",
+  viirs_day_night_diff: "VIIRS Day–Night LST Diff",
   heat_hazard: "CMIP6 Heat Hazard",
   composite_heat_vulnerability: "Composite Vulnerability",
   heat_sensitivity_proxy: "Surface Heat Sensitivity",
   green_cooling_capacity: "Green & Blue Cooling",
   population_exposure: "Population Exposure (2020)",
-  network_accessibility: "Street & Amenity Access",
+  network_accessibility: "Overall Accessibility",
+  park_accessibility: "Park Accessibility",
+  healthcare_accessibility: "Healthcare Accessibility",
+  street_connectivity: "Street Connectivity",
   live_rain_nowcast: "Live Rain Nowcast",
   live_temperature_nowcast: "Live Temperature Nowcast",
 };
@@ -710,6 +761,49 @@ function getUrbanH3FillColorExpression(
       85,
       "rgba(153,27,27,0.92)",
     ];
+  } else if (activeLayer === "viirs_day_lst") {
+    // NASA VIIRS observed daytime LST (26..42 °C -> score 0..100)
+    ramp = [
+      "interpolate",
+      ["linear"],
+      ["get", "score"],
+      0,
+      "rgba(56,189,248,0.62)",
+      35,
+      "rgba(250,204,21,0.68)",
+      70,
+      "rgba(234,88,12,0.78)",
+      100,
+      "rgba(153,27,27,0.88)",
+    ] as ExpressionSpecification;
+  } else if (activeLayer === "viirs_night_lst") {
+    // NASA VIIRS observed nighttime LST (16..26 °C -> score 0..100)
+    ramp = [
+      "interpolate",
+      ["linear"],
+      ["get", "score"],
+      0,
+      "rgba(30,58,138,0.70)",
+      45,
+      "rgba(147,51,234,0.74)",
+      80,
+      "rgba(236,72,153,0.80)",
+      100,
+      "rgba(245,158,11,0.88)",
+    ] as ExpressionSpecification;
+  } else if (activeLayer === "viirs_day_night_diff") {
+    // NASA VIIRS Day minus Night LST contrast (6..20 °C -> score 0..100)
+    ramp = [
+      "interpolate",
+      ["linear"],
+      ["get", "score"],
+      0,
+      "rgba(15,118,110,0.70)",
+      50,
+      "rgba(56,189,248,0.68)",
+      100,
+      "rgba(245,158,11,0.84)",
+    ] as ExpressionSpecification;
   } else if (activeLayer === "heat_hazard") {
     // Sequential thermal amber-to-crimson ramp for CMIP6 macro heat hazard
     ramp = [
@@ -793,7 +887,10 @@ function getUrbanH3FillColorExpression(
       100,
       "rgba(240,171,252,0.80)",
     ] as ExpressionSpecification;
-  } else if (activeLayer === "network_accessibility") {
+  } else if (
+    activeLayer === "network_accessibility" ||
+    activeLayer === "street_connectivity"
+  ) {
     // Infrastructure teal/cyan sequential ramp for walking-network accessibility
     ramp = [
       "interpolate",
@@ -807,6 +904,36 @@ function getUrbanH3FillColorExpression(
       "rgba(6,182,212,0.60)",
       100,
       "rgba(45,212,191,0.76)",
+    ] as ExpressionSpecification;
+  } else if (activeLayer === "park_accessibility") {
+    // Emerald green proximity ramp for park walking accessibility
+    ramp = [
+      "interpolate",
+      ["linear"],
+      ["get", "score"],
+      0,
+      "rgba(51,65,85,0.40)",
+      35,
+      "rgba(5,150,105,0.50)",
+      70,
+      "rgba(16,185,129,0.62)",
+      100,
+      "rgba(110,231,183,0.78)",
+    ] as ExpressionSpecification;
+  } else if (activeLayer === "healthcare_accessibility") {
+    // Sky-blue proximity ramp for healthcare walking accessibility
+    ramp = [
+      "interpolate",
+      ["linear"],
+      ["get", "score"],
+      0,
+      "rgba(51,65,85,0.40)",
+      35,
+      "rgba(3,105,161,0.50)",
+      70,
+      "rgba(14,165,233,0.62)",
+      100,
+      "rgba(125,211,252,0.78)",
     ] as ExpressionSpecification;
   } else if (directionality === "resilience") {
     ramp = [
@@ -855,6 +982,33 @@ const FULL_GRID_VULN_LAYERS = new Set<string>([
   "population_exposure",
 ]);
 
+const ACCESSIBILITY_H3_LAYERS = new Set<string>([
+  "network_accessibility",
+  "park_accessibility",
+  "healthcare_accessibility",
+  "street_connectivity",
+]);
+
+const VIIRS_HISTORICAL_LAYERS = new Set<string>([
+  "viirs_day_lst",
+  "viirs_night_lst",
+  "viirs_day_night_diff",
+]);
+
+function normalizeViirsTempToScore(
+  layer: UrbanH3LayerKey,
+  val: number | null | undefined,
+): number | null {
+  if (val === null || val === undefined || !Number.isFinite(val)) return null;
+  const [lo, hi] =
+    layer === "viirs_night_lst"
+      ? [16, 26]
+      : layer === "viirs_day_night_diff"
+        ? [6, 20]
+        : [26, 42];
+  return Math.max(0, Math.min(100, ((val - lo) / (hi - lo)) * 100));
+}
+
 function applyUrbanH3Surface(
   map: mapboxgl.Map,
   enabled: boolean,
@@ -866,12 +1020,19 @@ function applyUrbanH3Surface(
   climateResponse: UrbanClimateResponse | null | undefined,
   vulnGridScores: UrbanVulnerabilityGridScoresResponse | null | undefined,
   accessibilityResponse: UrbanAccessibilityGridScoresResponse | null | undefined,
+  viirsGridScores: HistoricalHeatGridScoresResponse | null | undefined,
   activeLayer: UrbanH3LayerKey,
   selectedCellId: string | null | undefined,
   fillOpacity: number,
+  basemapMode: BasemapMode,
+  showH3Wireframe: boolean,
 ) {
   const useFullGridForLst =
     activeLayer === "predicted_lst_anomaly" && gridCells.length > 0;
+  const useFullGridForViirs =
+    VIIRS_HISTORICAL_LAYERS.has(activeLayer) &&
+    gridCells.length > 0 &&
+    Boolean(viirsGridScores?.cells?.length);
   const useFullGridForClimateHazard =
     activeLayer === "heat_hazard" &&
     gridCells.length > 0 &&
@@ -881,13 +1042,108 @@ function applyUrbanH3Surface(
     gridCells.length > 0 &&
     Boolean(vulnGridScores?.supported);
   const useFullGridForAccessibility =
-    activeLayer === "network_accessibility" &&
+    ACCESSIBILITY_H3_LAYERS.has(activeLayer) &&
     gridCells.length > 0 &&
     Boolean(accessibilityResponse?.supported);
+
+  const isWardOnlyLayerInH3 =
+    enabled && activeLayer === "adaptation_priority";
+
+  if (
+    (!enabled && !showH3Wireframe) ||
+    isWardOnlyLayerInH3
+  ) {
+    if (isWardOnlyLayerInH3 && gridCells.length > 0) {
+      // Never extrapolate ward-only Adaptation Priority Index onto H3 cells;
+      // hide fill and display only subtle H3 wireframe until user switches to GBA Wards.
+      [
+        URBAN_H3_FILL_LAYER_ID,
+        URBAN_H3_HOVER_LAYER_ID,
+        URBAN_H3_SELECTED_LAYER_ID,
+      ].forEach((layerId) => {
+        if (hasMapLayer(map, layerId)) {
+          map.setLayoutProperty(layerId, "visibility", "none");
+        }
+      });
+      if (hasMapLayer(map, URBAN_H3_LINE_LAYER_ID)) {
+        map.setLayoutProperty(URBAN_H3_LINE_LAYER_ID, "visibility", "visible");
+      }
+      return;
+    }
+    [
+      URBAN_H3_FILL_LAYER_ID,
+      URBAN_H3_LINE_LAYER_ID,
+      URBAN_H3_HOVER_LAYER_ID,
+      URBAN_H3_SELECTED_LAYER_ID,
+    ].forEach(
+      (layerId) => {
+        if (hasMapLayer(map, layerId)) {
+          map.setLayoutProperty(layerId, "visibility", "none");
+        }
+      },
+    );
+    return;
+  }
+
+  if (
+    !enabled &&
+    showH3Wireframe &&
+    gridCells.length > 0
+  ) {
+    // Wireframe-only H3 grid overlay while viewing GBA wards
+    const wireframeGeoJson: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+      type: "FeatureCollection",
+      features: gridCells.map((c) => ({
+        type: "Feature" as const,
+        properties: { h3_cell_id: c.h3_cell_id, score: 0, unavailable: true, selected: false },
+        geometry: { type: "Polygon" as const, coordinates: [c.polygon] },
+      })),
+    };
+    const existingSource = map.getSource(URBAN_H3_SOURCE_ID) as
+      | mapboxgl.GeoJSONSource
+      | undefined;
+    if (existingSource) {
+      existingSource.setData(wireframeGeoJson);
+    } else {
+      map.addSource(URBAN_H3_SOURCE_ID, {
+        type: "geojson",
+        promoteId: "h3_cell_id",
+        data: wireframeGeoJson,
+      });
+    }
+    [URBAN_H3_FILL_LAYER_ID, URBAN_H3_HOVER_LAYER_ID, URBAN_H3_SELECTED_LAYER_ID].forEach(
+      (layerId) => {
+        if (hasMapLayer(map, layerId)) {
+          map.setLayoutProperty(layerId, "visibility", "none");
+        }
+      },
+    );
+    if (!hasMapLayer(map, URBAN_H3_LINE_LAYER_ID)) {
+      addCustomLayerForBasemap(
+        map,
+        {
+          id: URBAN_H3_LINE_LAYER_ID,
+          type: "line",
+          source: URBAN_H3_SOURCE_ID,
+          minzoom: 10.5,
+          layout: { visibility: "visible" },
+          paint: {
+            "line-color": "rgba(148,163,184,0.22)",
+            "line-width": 0.7,
+          },
+        },
+        basemapMode,
+      );
+    } else {
+      map.setLayoutProperty(URBAN_H3_LINE_LAYER_ID, "visibility", "visible");
+    }
+    return;
+  }
 
   if (
     !enabled ||
     (!useFullGridForLst &&
+      !useFullGridForViirs &&
       !useFullGridForClimateHazard &&
       !useFullGridForVulnScores &&
       !useFullGridForAccessibility &&
@@ -912,7 +1168,38 @@ function applyUrbanH3Surface(
   let features: GeoJSON.Feature<GeoJSON.Polygon>[];
   const hoverLayerName = H3_LAYER_HOVER_TITLE[activeLayer] ?? activeLayer;
 
-  if (useFullGridForLst) {
+  if (useFullGridForViirs && viirsGridScores) {
+    const byId = new Map(viirsGridScores.cells.map((c) => [c.h3_index, c]));
+    features = gridCells.map((cell) => {
+      const rec = byId.get(cell.h3_cell_id);
+      const rawVal =
+        activeLayer === "viirs_day_lst"
+          ? rec?.day_lst_c
+          : activeLayer === "viirs_night_lst"
+            ? rec?.night_lst_c
+            : rec?.day_night_diff_c;
+      const score = normalizeViirsTempToScore(activeLayer, rawVal);
+      const unavail = score === null;
+      return {
+        type: "Feature" as const,
+        properties: {
+          h3_cell_id: cell.h3_cell_id,
+          score: score ?? 0,
+          unavailable: unavail,
+          selected: cell.h3_cell_id === selectedCellId,
+          hover_layer: `${hoverLayerName} (${viirsGridScores.season_label})`,
+          hover_value:
+            unavail || rawVal === null || rawVal === undefined
+              ? "Unavailable"
+              : `${rawVal.toFixed(2)} °C · ${rec?.viirs_pixel_id ?? "VIIRS 1km"}`,
+        },
+        geometry: {
+          type: "Polygon" as const,
+          coordinates: [cell.polygon],
+        },
+      };
+    });
+  } else if (useFullGridForLst) {
     directionality = "diverging_lst";
     const joined = joinUrbanGridWithLstPredictions(gridCells, lstResponse);
     features = joined.records.map((rec) => ({
@@ -978,28 +1265,47 @@ function applyUrbanH3Surface(
       },
     }));
   } else if (useFullGridForAccessibility) {
+    const sublayer =
+      activeLayer === "park_accessibility"
+        ? "park"
+        : activeLayer === "healthcare_accessibility"
+          ? "healthcare"
+          : activeLayer === "street_connectivity"
+            ? "connectivity"
+            : "overall";
     const joined = joinUrbanGridWithAccessibilityScores(
       gridCells,
       accessibilityResponse,
+      sublayer,
     );
     directionality = joined.directionality;
-    features = joined.records.map((rec) => ({
-      type: "Feature" as const,
-      properties: {
-        h3_cell_id: rec.h3_cell_id,
-        score: rec.score,
-        unavailable: rec.unavailable,
-        selected: rec.h3_cell_id === selectedCellId,
-        hover_layer: hoverLayerName,
-        hover_value: rec.unavailable
-          ? `Unavailable (${rec.status.replace(/_/g, " ")})`
-          : `${rec.score.toFixed(1)} / 100${rec.score_completeness === "partial" ? " (2/3)" : ""}`,
-      },
-      geometry: {
-        type: "Polygon" as const,
-        coordinates: [rec.polygon],
-      },
-    }));
+    features = joined.records.map((rec) => {
+      let hoverText: string;
+      if (rec.unavailable) {
+        hoverText = `Unavailable (${rec.status.replace(/_/g, " ")})`;
+      } else if (sublayer === "park" || sublayer === "healthcare") {
+        hoverText = `${formatWalkDistanceMeters(rec.raw_walk_m)} walk · ${rec.score.toFixed(0)}/100`;
+      } else if (sublayer === "connectivity") {
+        hoverText = `${rec.score.toFixed(1)} / 100 connectivity`;
+      } else {
+        hoverText = `${rec.score.toFixed(1)} / 100${rec.score_completeness === "partial" ? " (2/3)" : ""}`;
+      }
+      return {
+        type: "Feature" as const,
+        properties: {
+          h3_cell_id: rec.h3_cell_id,
+          score: rec.score,
+          unavailable: rec.unavailable,
+          selected: rec.h3_cell_id === selectedCellId,
+          hover_layer: hoverLayerName,
+          hover_value: hoverText,
+        },
+        geometry: {
+          type: "Polygon" as const,
+          coordinates: [rec.polygon],
+        },
+      };
+    });
   } else {
     const weatherById = new Map(weatherCells.map((w) => [w.h3_cell_id, w]));
     const lstById = new Map(lstPredictions.map((p) => [p.h3_index, p]));
@@ -1044,14 +1350,16 @@ function applyUrbanH3Surface(
     });
   }
 
-  const firstSymbolLayerId = map
-    .getStyle()
-    .layers?.find((layer) => layer.type === "symbol")?.id;
-
   const fillColorExpr = getUrbanH3FillColorExpression(activeLayer, directionality);
+  const fillOpacityExpr = buildAnalyticalFillOpacityExpression(
+    fillOpacity,
+    basemapMode,
+    false,
+  );
 
   if (!hasMapLayer(map, URBAN_H3_FILL_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_H3_FILL_LAYER_ID,
         type: "fill",
@@ -1060,44 +1368,59 @@ function applyUrbanH3Surface(
         paint: {
           "fill-antialias": true,
           "fill-color": fillColorExpr,
-          "fill-opacity": fillOpacity,
+          "fill-opacity": fillOpacityExpr,
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
     map.setLayoutProperty(URBAN_H3_FILL_LAYER_ID, "visibility", "visible");
     map.setPaintProperty(URBAN_H3_FILL_LAYER_ID, "fill-color", fillColorExpr);
-    map.setPaintProperty(URBAN_H3_FILL_LAYER_ID, "fill-opacity", fillOpacity);
+    map.setPaintProperty(URBAN_H3_FILL_LAYER_ID, "fill-opacity", fillOpacityExpr);
   }
 
   if (!hasMapLayer(map, URBAN_H3_LINE_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_H3_LINE_LAYER_ID,
         type: "line",
         source: URBAN_H3_SOURCE_ID,
         layout: { visibility: "visible" },
         paint: {
-          "line-color": "rgba(148,163,184,0.22)",
-          "line-width": 0.8,
+          "line-color":
+            basemapMode === "satellite"
+              ? "rgba(226,232,240,0.26)"
+              : "rgba(148,163,184,0.20)",
+          "line-width": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            10,
+            0.4,
+            13,
+            0.75,
+            15,
+            1.0,
+          ],
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
     map.setLayoutProperty(URBAN_H3_LINE_LAYER_ID, "visibility", "visible");
   }
 
   if (!hasMapLayer(map, URBAN_H3_HOVER_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_H3_HOVER_LAYER_ID,
         type: "line",
         source: URBAN_H3_SOURCE_ID,
         layout: { visibility: "visible" },
         paint: {
-          "line-color": "rgba(241,245,249,0.88)",
+          "line-color": "rgba(241,245,249,0.92)",
           "line-width": [
             "case",
             ["boolean", ["feature-state", "hover"], false],
@@ -1106,29 +1429,35 @@ function applyUrbanH3Surface(
           ],
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
     map.setLayoutProperty(URBAN_H3_HOVER_LAYER_ID, "visibility", "visible");
   }
 
   if (!hasMapLayer(map, URBAN_H3_SELECTED_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_H3_SELECTED_LAYER_ID,
         type: "line",
         source: URBAN_H3_SOURCE_ID,
-        filter: ["==", ["get", "selected"], true],
+        filter: ["==", ["get", "h3_cell_id"], selectedCellId ?? ""],
         layout: { visibility: "visible" },
         paint: {
-          "line-color": "rgba(103,232,249,0.98)",
+          "line-color": "rgba(52,211,153,0.98)",
           "line-width": 2.8,
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
     map.setLayoutProperty(URBAN_H3_SELECTED_LAYER_ID, "visibility", "visible");
+    map.setFilter(URBAN_H3_SELECTED_LAYER_ID, [
+      "==",
+      ["get", "h3_cell_id"],
+      selectedCellId ?? "",
+    ]);
   }
 }
 
@@ -1138,12 +1467,22 @@ function applyUrbanWardSurface(
   wardBoundaries: UrbanWardBoundariesResponse | null | undefined,
   wardGridScores: UrbanWardGridScoresResponse | null | undefined,
   wardAdaptationPriority: AdaptationPriorityWardsResponse | null | undefined,
+  viirsWardScores: HistoricalHeatWardScoresResponse | null | undefined,
   activeLayer: UrbanH3LayerKey,
   selectedWardUid: string | null | undefined,
   corporationFilter: GbaCorporationName | null | undefined,
   fillOpacity: number,
+  basemapMode: BasemapMode,
+  contextOverlays: MapContextOverlayState,
 ) {
-  if (!enabled || !wardBoundaries?.wards_geojson) {
+  const showWardOutlinesOnly =
+    !enabled &&
+    Boolean(wardBoundaries?.wards_geojson) &&
+    (contextOverlays.wardBoundaries ||
+      contextOverlays.corporationBoundaries ||
+      contextOverlays.gbaBoundary);
+
+  if ((!enabled && !showWardOutlinesOnly) || !wardBoundaries?.wards_geojson) {
     ALL_WARD_LAYER_IDS.forEach((layerId) => {
       if (hasMapLayer(map, layerId)) {
         map.setLayoutProperty(layerId, "visibility", "none");
@@ -1152,8 +1491,49 @@ function applyUrbanWardSurface(
     return;
   }
 
-  const { geojson } =
-    activeLayer === "adaptation_priority"
+  const { geojson } = VIIRS_HISTORICAL_LAYERS.has(activeLayer) && viirsWardScores
+    ? (() => {
+        const byUid = new Map(viirsWardScores.wards.map((w) => [w.gba_ward_uid, w]));
+        const feats = wardBoundaries.wards_geojson.features
+          .filter((f) => {
+            if (!corporationFilter) return true;
+            return String(f.properties?.corporation ?? "").toLowerCase() === corporationFilter.toLowerCase();
+          })
+          .map((f) => {
+            const uid = String(f.properties?.gba_ward_uid ?? "");
+            const rec = byUid.get(uid);
+            const rawVal =
+              activeLayer === "viirs_day_lst"
+                ? rec?.day_lst_c
+                : activeLayer === "viirs_night_lst"
+                  ? rec?.night_lst_c
+                  : rec?.day_night_diff_c;
+            const score = normalizeViirsTempToScore(activeLayer, rawVal);
+            const unavail = score === null;
+            return {
+              ...f,
+              properties: {
+                ...(f.properties ?? {}),
+                gba_ward_uid: uid,
+                ward_name: rec?.ward_name ?? f.properties?.ward_name ?? uid,
+                corporation: rec?.corporation ?? f.properties?.corporation ?? "",
+                score: score ?? 0,
+                unavailable: unavail,
+                partial: Boolean(rec?.is_small_ward_sub_viirs_1km),
+                selected: uid === selectedWardUid,
+                hover_layer: `${H3_LAYER_HOVER_TITLE[activeLayer]} (${viirsWardScores.season_label})`,
+                hover_value:
+                  unavail || rawVal === null || rawVal === undefined
+                    ? "Unavailable"
+                    : `${rawVal.toFixed(2)} °C (${rec?.unique_viirs_pixel_count ?? 1} px)`,
+              },
+            };
+          });
+        return {
+          geojson: { type: "FeatureCollection" as const, features: feats },
+        };
+      })()
+    : activeLayer === "adaptation_priority"
       ? buildAdaptationPriorityGeoJson(
           wardBoundaries.wards_geojson,
           wardAdaptationPriority ?? null,
@@ -1163,7 +1543,7 @@ function applyUrbanWardSurface(
       : buildWardChoroplethGeoJson(
           wardBoundaries.wards_geojson,
           wardGridScores,
-          activeLayer,
+          activeLayer as Parameters<typeof buildWardChoroplethGeoJson>[2],
           selectedWardUid,
           corporationFilter ?? null,
         );
@@ -1206,113 +1586,148 @@ function applyUrbanWardSurface(
     });
   }
 
-  const firstSymbolLayerId = map
-    .getStyle()
-    .layers?.find((layer) => layer.type === "symbol")?.id;
-
   const directionality: "vulnerability" | "resilience" | "diverging_lst" =
     activeLayer === "predicted_lst_anomaly"
       ? "diverging_lst"
       : activeLayer === "green_cooling_capacity" ||
-          activeLayer === "network_accessibility"
+          activeLayer === "network_accessibility" ||
+          activeLayer === "park_accessibility" ||
+          activeLayer === "healthcare_accessibility" ||
+          activeLayer === "street_connectivity"
         ? "resilience"
         : "vulnerability";
   const fillColorExpr = getUrbanH3FillColorExpression(activeLayer, directionality);
-  const fillOpacityExpr: ExpressionSpecification = [
-    "case",
-    ["==", ["get", "partial"], true],
-    Math.max(0.2, fillOpacity * 0.78),
+  const fillOpacityExpr = buildAnalyticalFillOpacityExpression(
     fillOpacity,
-  ];
+    basemapMode,
+    true,
+  );
+
+  const fillVis = enabled ? "visible" : "none";
+  const wardLineVis =
+    (enabled || showWardOutlinesOnly) && contextOverlays.wardBoundaries
+      ? "visible"
+      : "none";
+  const corpLineVis =
+    (enabled || showWardOutlinesOnly) &&
+    (contextOverlays.corporationBoundaries || contextOverlays.gbaBoundary)
+      ? "visible"
+      : "none";
 
   if (!hasMapLayer(map, URBAN_WARD_FILL_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_WARD_FILL_LAYER_ID,
         type: "fill",
         source: URBAN_WARD_SOURCE_ID,
-        layout: { visibility: "visible" },
+        layout: { visibility: fillVis },
         paint: {
           "fill-antialias": true,
           "fill-color": fillColorExpr,
           "fill-opacity": fillOpacityExpr,
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
-    map.setLayoutProperty(URBAN_WARD_FILL_LAYER_ID, "visibility", "visible");
+    map.setLayoutProperty(URBAN_WARD_FILL_LAYER_ID, "visibility", fillVis);
     map.setPaintProperty(URBAN_WARD_FILL_LAYER_ID, "fill-color", fillColorExpr);
     map.setPaintProperty(URBAN_WARD_FILL_LAYER_ID, "fill-opacity", fillOpacityExpr);
   }
 
   if (!hasMapLayer(map, URBAN_WARD_LINE_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_WARD_LINE_LAYER_ID,
         type: "line",
         source: URBAN_WARD_SOURCE_ID,
-        layout: { visibility: "visible" },
+        layout: { visibility: wardLineVis },
         paint: {
-          "line-color": "rgba(203,213,225,0.34)",
+          "line-color":
+            basemapMode === "satellite"
+              ? "rgba(241,245,249,0.52)"
+              : "rgba(203,213,225,0.34)",
           "line-width": 0.9,
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
-    map.setLayoutProperty(URBAN_WARD_LINE_LAYER_ID, "visibility", "visible");
+    map.setLayoutProperty(URBAN_WARD_LINE_LAYER_ID, "visibility", wardLineVis);
   }
 
   if (!hasMapLayer(map, URBAN_WARD_PARTIAL_LINE_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_WARD_PARTIAL_LINE_LAYER_ID,
         type: "line",
         source: URBAN_WARD_SOURCE_ID,
         filter: ["==", ["get", "partial"], true],
-        layout: { visibility: "visible" },
+        layout: { visibility: fillVis },
         paint: {
           "line-color": "rgba(251,191,36,0.78)",
           "line-width": 1.35,
           "line-dasharray": [2, 2],
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
-    map.setLayoutProperty(
-      URBAN_WARD_PARTIAL_LINE_LAYER_ID,
-      "visibility",
-      "visible",
-    );
+    map.setLayoutProperty(URBAN_WARD_PARTIAL_LINE_LAYER_ID, "visibility", fillVis);
   }
 
+  const isMetroReferenceOverlay = showWardOutlinesOnly;
+
   if (!hasMapLayer(map, URBAN_CORP_LINE_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_CORP_LINE_LAYER_ID,
         type: "line",
         source: URBAN_CORP_SOURCE_ID,
-        layout: { visibility: "visible" },
+        layout: { visibility: corpLineVis },
         paint: {
-          "line-color": "rgba(226,232,240,0.58)",
-          "line-width": 1.8,
+          "line-color": isMetroReferenceOverlay
+            ? "rgba(52,211,153,0.95)"
+            : basemapMode === "satellite"
+              ? "rgba(110,231,183,0.86)"
+              : "rgba(52,211,153,0.68)",
+          "line-width": isMetroReferenceOverlay ? 2.6 : 2.0,
+          "line-dasharray": isMetroReferenceOverlay ? [1, 0] : [4, 2],
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
+      { slot: isMetroReferenceOverlay ? "top" : "middle" },
     );
   } else {
-    map.setLayoutProperty(URBAN_CORP_LINE_LAYER_ID, "visibility", "visible");
+    map.setLayoutProperty(URBAN_CORP_LINE_LAYER_ID, "visibility", corpLineVis);
+    map.setPaintProperty(
+      URBAN_CORP_LINE_LAYER_ID,
+      "line-color",
+      isMetroReferenceOverlay
+        ? "rgba(52,211,153,0.95)"
+        : basemapMode === "satellite"
+          ? "rgba(110,231,183,0.86)"
+          : "rgba(52,211,153,0.68)",
+    );
+    map.setPaintProperty(
+      URBAN_CORP_LINE_LAYER_ID,
+      "line-width",
+      isMetroReferenceOverlay ? 2.6 : 2.0,
+    );
   }
 
   if (!hasMapLayer(map, URBAN_WARD_HOVER_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_WARD_HOVER_LAYER_ID,
         type: "line",
         source: URBAN_WARD_SOURCE_ID,
-        layout: { visibility: "visible" },
+        layout: { visibility: fillVis },
         paint: {
           "line-color": "rgba(241,245,249,0.92)",
           "line-width": [
@@ -1323,52 +1738,67 @@ function applyUrbanWardSurface(
           ],
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
-    map.setLayoutProperty(URBAN_WARD_HOVER_LAYER_ID, "visibility", "visible");
+    map.setLayoutProperty(URBAN_WARD_HOVER_LAYER_ID, "visibility", fillVis);
   }
 
   if (!hasMapLayer(map, URBAN_WARD_SELECTED_LAYER_ID)) {
-    map.addLayer(
+    addCustomLayerForBasemap(
+      map,
       {
         id: URBAN_WARD_SELECTED_LAYER_ID,
         type: "line",
         source: URBAN_WARD_SOURCE_ID,
-        filter: ["==", ["get", "selected"], true],
-        layout: { visibility: "visible" },
+        filter: ["==", ["get", "gba_ward_uid"], selectedWardUid ?? ""],
+        layout: { visibility: fillVis },
         paint: {
-          "line-color": "rgba(103,232,249,0.98)",
+          "line-color": "rgba(52,211,153,0.98)",
           "line-width": 2.8,
         },
       },
-      firstSymbolLayerId,
+      basemapMode,
     );
   } else {
-    map.setLayoutProperty(URBAN_WARD_SELECTED_LAYER_ID, "visibility", "visible");
+    map.setLayoutProperty(URBAN_WARD_SELECTED_LAYER_ID, "visibility", fillVis);
+    map.setFilter(URBAN_WARD_SELECTED_LAYER_ID, [
+      "==",
+      ["get", "gba_ward_uid"],
+      selectedWardUid ?? "",
+    ]);
   }
 
   if (!hasMapLayer(map, URBAN_WARD_LABEL_LAYER_ID)) {
-    map.addLayer({
-      id: URBAN_WARD_LABEL_LAYER_ID,
-      type: "symbol",
-      source: URBAN_WARD_SOURCE_ID,
-      minzoom: 12.2,
-      layout: {
-        visibility: "visible",
-        "text-field": ["get", "ward_name"],
-        "text-size": 10.5,
-        "text-max-width": 8,
-        "text-allow-overlap": false,
+    addCustomLayerForBasemap(
+      map,
+      {
+        id: URBAN_WARD_LABEL_LAYER_ID,
+        type: "symbol",
+        source: URBAN_WARD_SOURCE_ID,
+        minzoom: 12.2,
+        layout: {
+          visibility: enabled ? "visible" : "none",
+          "text-field": ["get", "ward_name"],
+          "text-size": 10.5,
+          "text-max-width": 8,
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "rgba(226,232,240,0.92)",
+          "text-halo-color": "rgba(9,14,22,0.92)",
+          "text-halo-width": 1.2,
+        },
       },
-      paint: {
-        "text-color": "rgba(226,232,240,0.88)",
-        "text-halo-color": "rgba(9,14,22,0.9)",
-        "text-halo-width": 1.2,
-      },
-    });
+      basemapMode,
+      { slot: "top", aboveSymbols: true },
+    );
   } else {
-    map.setLayoutProperty(URBAN_WARD_LABEL_LAYER_ID, "visibility", "visible");
+    map.setLayoutProperty(
+      URBAN_WARD_LABEL_LAYER_ID,
+      "visibility",
+      enabled ? "visible" : "none",
+    );
   }
 }
 
@@ -1410,24 +1840,87 @@ export default function MapboxView({
   corporationFilter = null,
   selectedWardUid = null,
   onSelectWard,
+  basemapMode = "dark",
+  contextOverlays = DEFAULT_CONTEXT_OVERLAYS,
+  metroAdminBoundaries = {},
+  airQualityOverview = null,
+  viirsGridScores = null,
+  viirsWardScores = null,
+  selectedAdminUnitId = null,
+  onSelectAdminUnit,
+  searchTarget = null,
 }: MapboxViewProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markersRef = useRef<mapboxgl.Marker[]>([]);
   const regionalMarkerRef = useRef<mapboxgl.Marker | null>(null);
   const localCellMarkerRef = useRef<mapboxgl.Marker | null>(null);
+  const searchMarkerRef = useRef<mapboxgl.Marker | null>(null);
   const surfaceCacheRef = useRef<Map<string, ClimateSurfaceResult>>(new Map());
   const hasFitInitialBoundsRef = useRef(false);
   const mapLoadedRef = useRef(false);
+  const styleReadyRef = useRef(false);
   const isApplyingSyncedViewRef = useRef(false);
   const onInspectAreaRef = useRef(onInspectArea);
   const onViewChangeRef = useRef(onViewChange);
   const onSelectCityRef = useRef(onSelectCity);
   const onSelectWardRef = useRef(onSelectWard);
+  const onSelectAdminUnitRef = useRef(onSelectAdminUnit);
+  const basemapModeRef = useRef<BasemapMode>(basemapMode);
+  const appliedStyleUrlRef = useRef<string>(getBasemapStyleUrl(basemapMode));
+  const contextOverlaysRef = useRef<MapContextOverlayState>(contextOverlays);
+  const urbanH3OpacityRef = useRef<number>(urbanH3Opacity);
+  const selectedCellIdRef = useRef<string | null | undefined>(selectedUrbanH3CellId);
+  const selectedWardUidRef = useRef<string | null | undefined>(selectedWardUid);
   onInspectAreaRef.current = onInspectArea;
   onViewChangeRef.current = onViewChange;
   onSelectCityRef.current = onSelectCity;
   onSelectWardRef.current = onSelectWard;
+  onSelectAdminUnitRef.current = onSelectAdminUnit;
+  basemapModeRef.current = basemapMode;
+  contextOverlaysRef.current = contextOverlays;
+  urbanH3OpacityRef.current = urbanH3Opacity;
+  selectedCellIdRef.current = selectedUrbanH3CellId;
+  selectedWardUidRef.current = selectedWardUid;
+  const [styleEpoch, setStyleEpoch] = useState(0);
+
+  const recordPerf = (
+    kind: "data" | "visibility" | "paint" | "filter",
+    durationMs: number,
+  ) => {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as {
+      __fcMapPerf?: {
+        dataCalls: number;
+        visibilityCalls: number;
+        paintCalls: number;
+        filterCalls: number;
+        lastVisibilityMs: number;
+        lastDataMs: number;
+      };
+    };
+    if (!w.__fcMapPerf) {
+      w.__fcMapPerf = {
+        dataCalls: 0,
+        visibilityCalls: 0,
+        paintCalls: 0,
+        filterCalls: 0,
+        lastVisibilityMs: 0,
+        lastDataMs: 0,
+      };
+    }
+    if (kind === "data") {
+      w.__fcMapPerf.dataCalls += 1;
+      w.__fcMapPerf.lastDataMs = Math.round(durationMs * 100) / 100;
+    } else if (kind === "visibility") {
+      w.__fcMapPerf.visibilityCalls += 1;
+      w.__fcMapPerf.lastVisibilityMs = Math.round(durationMs * 100) / 100;
+    } else if (kind === "paint") {
+      w.__fcMapPerf.paintCalls += 1;
+    } else if (kind === "filter") {
+      w.__fcMapPerf.filterCalls += 1;
+    }
+  };
   const hoveredH3IdRef = useRef<string | null>(null);
   const hoveredWardUidRef = useRef<string | null>(null);
   const hoverTooltipRef = useRef<HTMLDivElement | null>(null);
@@ -1447,13 +1940,16 @@ export default function MapboxView({
 
     mapboxgl.accessToken = token;
 
+    const initialStyleUrl = getBasemapStyleUrl(basemapModeRef.current);
+    appliedStyleUrlRef.current = initialStyleUrl;
+
     const map = new mapboxgl.Map({
       container: mapContainerRef.current,
-      style: MAPBOX_STYLE,
+      style: initialStyleUrl,
       center: [77.5946, 12.9716],
       zoom: 10.6,
       minZoom: 2.0,
-      maxZoom: 16,
+      maxZoom: 18.5,
       projection: "mercator",
     });
 
@@ -1502,13 +1998,30 @@ export default function MapboxView({
 
     map.once("load", () => {
       mapLoadedRef.current = true;
-      map.setFog({
-        color: "rgb(3, 8, 18)",
-        "high-color": "rgb(12, 55, 72)",
-        "horizon-blend": 0.08,
-        "space-color": "rgb(0, 2, 8)",
-        "star-intensity": 0.08,
-      });
+      styleReadyRef.current = true;
+      const isMobile =
+        typeof window !== "undefined" && window.innerWidth < 768;
+      if (!isStandardBasemap(basemapModeRef.current)) {
+        map.setFog({
+          color: "rgb(3, 8, 18)",
+          "high-color": "rgb(12, 55, 72)",
+          "horizon-blend": 0.08,
+          "space-color": "rgb(0, 2, 8)",
+          "star-intensity": 0.08,
+        });
+      }
+      applyBasemapEnhancements(
+        map,
+        basemapModeRef.current,
+        contextOverlaysRef.current,
+      );
+      applyMorphologyLayers(
+        map,
+        basemapModeRef.current,
+        contextOverlaysRef.current,
+        isMobile,
+      );
+      setStyleEpoch((epoch) => epoch + 1);
       window.requestAnimationFrame(fitMapToCities);
     });
 
@@ -1569,9 +2082,12 @@ export default function MapboxView({
       regionalMarkerRef.current = null;
       localCellMarkerRef.current?.remove();
       localCellMarkerRef.current = null;
+      searchMarkerRef.current?.remove();
+      searchMarkerRef.current = null;
       map.remove();
       mapRef.current = null;
       mapLoadedRef.current = false;
+      styleReadyRef.current = false;
       hasFitInitialBoundsRef.current = false;
     };
   }, [mapId]);
@@ -1665,92 +2181,278 @@ export default function MapboxView({
     };
   }, [climateOverlayEnabled, onClimateCellSelect, rasterSurface, regionBoundary]);
 
+  // Basemap mode switching ONLY — never re-runs when context checkboxes toggle
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) {
+      return;
+    }
+    const targetStyleUrl = getBasemapStyleUrl(basemapMode);
+    const isMobile =
+      typeof window !== "undefined" && window.innerWidth < 768;
 
-    if (!map) {
+    if (appliedStyleUrlRef.current === targetStyleUrl) {
+      syncCameraForBasemap(map, basemapMode, !isMobile);
       return;
     }
 
-    const updateH3 = () => {
-      applyUrbanH3Surface(
+    appliedStyleUrlRef.current = targetStyleUrl;
+    styleReadyRef.current = false;
+    let cancelled = false;
+
+    const handleStyleRestored = () => {
+      if (cancelled || mapRef.current !== map) return;
+      styleReadyRef.current = true;
+      if (!isStandardBasemap(basemapMode)) {
+        try {
+          map.setFog({
+            color: "rgb(3, 8, 18)",
+            "high-color": "rgb(12, 55, 72)",
+            "horizon-blend": 0.08,
+            "space-color": "rgb(0, 2, 8)",
+            "star-intensity": 0.08,
+          });
+        } catch {
+          // Ignore fog errors during style swap
+        }
+      }
+      applyBasemapEnhancements(map, basemapMode, contextOverlaysRef.current);
+      applyMorphologyLayers(
         map,
-        urbanH3Enabled && geographyMode === "h3",
-        urbanH3Cells,
-        urbanGridCells,
-        urbanWeatherCells,
-        urbanLstPredictions,
-        urbanLstResponse,
-        urbanClimateResponse,
-        urbanVulnGridScores,
-        urbanAccessibilityResponse,
-        urbanH3Layer,
-        selectedUrbanH3CellId,
-        urbanH3Opacity,
+        basemapMode,
+        contextOverlaysRef.current,
+        isMobile,
       );
+      syncCameraForBasemap(map, basemapMode, !isMobile);
+      setStyleEpoch((epoch) => epoch + 1);
     };
 
-    if (mapLoadedRef.current || map.isStyleLoaded()) {
-      updateH3();
-    } else {
-      map.once("load", updateH3);
+    map.once("style.load", handleStyleRestored);
+    map.setStyle(targetStyleUrl);
+
+    return () => {
+      cancelled = true;
+      map.off("style.load", handleStyleRestored);
+    };
+  }, [basemapMode]);
+
+  // Fast visibility-only effect for contextual overlays (zero source.setData)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    const t0 = performance.now();
+    const isMobile =
+      typeof window !== "undefined" && window.innerWidth < 768;
+
+    applyMorphologyLayers(map, basemapModeRef.current, contextOverlays, isMobile);
+    applyStreetNetworkVisibility(
+      map,
+      basemapModeRef.current,
+      contextOverlays.streetNetwork,
+    );
+
+    if (hasMapLayer(map, URBAN_WARD_LINE_LAYER_ID)) {
+      const wardLineVis = contextOverlays.wardBoundaries ? "visible" : "none";
+      map.setLayoutProperty(URBAN_WARD_LINE_LAYER_ID, "visibility", wardLineVis);
     }
+    if (hasMapLayer(map, URBAN_CORP_LINE_LAYER_ID)) {
+      const corpLineVis =
+        contextOverlays.corporationBoundaries || contextOverlays.gbaBoundary
+          ? "visible"
+          : "none";
+      map.setLayoutProperty(URBAN_CORP_LINE_LAYER_ID, "visibility", corpLineVis);
+    }
+    if (hasMapLayer(map, URBAN_H3_LINE_LAYER_ID)) {
+      const h3LineVis =
+        geographyMode === "h3" || contextOverlays.h3Grid ? "visible" : "none";
+      map.setLayoutProperty(URBAN_H3_LINE_LAYER_ID, "visibility", h3LineVis);
+    }
+    recordPerf("visibility", performance.now() - t0);
+  }, [contextOverlays, geographyMode, styleEpoch]);
+
+  // Fast selection-only filter update (zero source.setData when clicking wards or H3 cells)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    const t0 = performance.now();
+    try {
+      if (hasMapLayer(map, URBAN_H3_SELECTED_LAYER_ID)) {
+        map.setFilter(URBAN_H3_SELECTED_LAYER_ID, [
+          "==",
+          ["get", "h3_cell_id"],
+          selectedUrbanH3CellId ?? "",
+        ]);
+      }
+      if (hasMapLayer(map, URBAN_WARD_SELECTED_LAYER_ID)) {
+        map.setFilter(URBAN_WARD_SELECTED_LAYER_ID, [
+          "==",
+          ["get", "gba_ward_uid"],
+          selectedWardUid ?? "",
+        ]);
+      }
+    } catch {
+      // Ignore transient style swap
+    }
+    recordPerf("filter", performance.now() - t0);
+  }, [selectedUrbanH3CellId, selectedWardUid, styleEpoch]);
+
+  // Paint-only opacity update (never rebuilds 4,752 H3 cells or 369 wards GeoJSON)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    const t0 = performance.now();
+    try {
+      if (hasMapLayer(map, URBAN_H3_FILL_LAYER_ID)) {
+        map.setPaintProperty(
+          URBAN_H3_FILL_LAYER_ID,
+          "fill-opacity",
+          buildAnalyticalFillOpacityExpression(
+            urbanH3Opacity,
+            basemapModeRef.current,
+            false,
+          ),
+        );
+      }
+      if (hasMapLayer(map, URBAN_WARD_FILL_LAYER_ID)) {
+        map.setPaintProperty(
+          URBAN_WARD_FILL_LAYER_ID,
+          "fill-opacity",
+          buildAnalyticalFillOpacityExpression(
+            urbanH3Opacity,
+            basemapModeRef.current,
+            true,
+          ),
+        );
+      }
+    } catch {
+      // Ignore transient style swap
+    }
+    recordPerf("paint", performance.now() - t0);
+  }, [urbanH3Opacity, basemapMode, styleEpoch]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) {
+      return;
+    }
+    const t0 = performance.now();
+    applyUrbanH3Surface(
+      map,
+      urbanH3Enabled && geographyMode === "h3",
+      urbanH3Cells,
+      urbanGridCells,
+      urbanWeatherCells,
+      urbanLstPredictions,
+      urbanLstResponse,
+      urbanClimateResponse,
+      urbanVulnGridScores,
+      urbanAccessibilityResponse,
+      viirsGridScores,
+      urbanH3Layer,
+      selectedCellIdRef.current,
+      urbanH3OpacityRef.current,
+      basemapModeRef.current,
+      Boolean(contextOverlaysRef.current.h3Grid),
+    );
+    recordPerf("data", performance.now() - t0);
   }, [
     geographyMode,
-    selectedUrbanH3CellId,
+    styleEpoch,
     urbanH3Cells,
     urbanGridCells,
     urbanH3Enabled,
     urbanH3Layer,
-    urbanH3Opacity,
     urbanWeatherCells,
     urbanLstPredictions,
     urbanLstResponse,
     urbanClimateResponse,
     urbanVulnGridScores,
     urbanAccessibilityResponse,
+    viirsGridScores,
   ]);
 
   // GBA 369-ward choropleth & 5-corporation outline surface
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-
-    const updateWards = () => {
-      applyUrbanWardSurface(
-        map,
-        urbanH3Enabled && geographyMode === "wards",
-        wardBoundaries,
-        wardGridScores,
-        wardAdaptationPriority,
-        urbanH3Layer,
-        selectedWardUid,
-        corporationFilter,
-        urbanH3Opacity,
-      );
-    };
-
-    if (mapLoadedRef.current || map.isStyleLoaded()) {
-      updateWards();
-    } else {
-      map.once("load", updateWards);
-    }
+    if (!map || !styleReadyRef.current) return;
+    const t0 = performance.now();
+    applyUrbanWardSurface(
+      map,
+      urbanH3Enabled && geographyMode === "wards",
+      wardBoundaries,
+      wardGridScores,
+      wardAdaptationPriority,
+      viirsWardScores,
+      urbanH3Layer,
+      selectedWardUidRef.current,
+      corporationFilter,
+      urbanH3OpacityRef.current,
+      basemapModeRef.current,
+      contextOverlaysRef.current,
+    );
+    recordPerf("data", performance.now() - t0);
   }, [
     corporationFilter,
     geographyMode,
-    selectedWardUid,
+    styleEpoch,
     urbanH3Enabled,
     urbanH3Layer,
-    urbanH3Opacity,
     wardAdaptationPriority,
     wardBoundaries,
     wardGridScores,
+    viirsWardScores,
   ]);
 
-  // Smoothly fit bounds when corporationFilter changes in GBA ward mode
+  // Navigate to exact geocoded/ward search target coordinates (never falls back to Shantala Nagar)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || geographyMode !== "wards" || !wardBoundaries?.corporations_geojson) {
+    if (!map || !searchTarget) {
+      searchMarkerRef.current?.remove();
+      searchMarkerRef.current = null;
+      return;
+    }
+    if (!Number.isFinite(searchTarget.lat) || !Number.isFinite(searchTarget.lon)) {
+      return;
+    }
+
+    searchMarkerRef.current?.remove();
+    const el = document.createElement("div");
+    el.className =
+      "pointer-events-none flex items-center gap-1.5 rounded-full border border-emerald-400/80 bg-[#090E16]/90 px-2.5 py-0.5 text-[10px] font-medium text-emerald-100 shadow-lg";
+    el.innerHTML = `<span class="inline-block h-2 w-2 rounded-full bg-emerald-400"></span><span></span>`;
+    const labelSpan = el.querySelector("span:last-child");
+    if (labelSpan) labelSpan.textContent = searchTarget.name;
+
+    searchMarkerRef.current = new mapboxgl.Marker({
+      element: el,
+      anchor: "bottom",
+      offset: [0, -6],
+    })
+      .setLngLat([searchTarget.lon, searchTarget.lat])
+      .addTo(map);
+
+    map.flyTo({
+      center: [searchTarget.lon, searchTarget.lat],
+      zoom: Math.max(map.getZoom(), searchTarget.zoom ?? 13.8),
+      pitch: map.getPitch(),
+      duration: 850,
+      essential: true,
+    });
+  }, [searchTarget]);
+
+  // Smoothly fit bounds when corporationFilter changes in GBA ward mode
+  // (never override an active searchTarget navigation when transitioning H3 -> Wards)
+  const searchTargetActiveRef = useRef(false);
+  searchTargetActiveRef.current = Boolean(searchTarget);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (
+      !map ||
+      geographyMode !== "wards" ||
+      !wardBoundaries?.corporations_geojson ||
+      (corporationFilter === null && searchTargetActiveRef.current)
+    ) {
       return;
     }
     const targetFeatures = corporationFilter
@@ -1907,7 +2609,15 @@ export default function MapboxView({
         map.off("mouseleave", URBAN_WARD_FILL_LAYER_ID, handleWardMouseLeave);
       }
     };
-  }, [geographyMode, urbanH3Enabled, urbanH3Layer, wardBoundaries, wardGridScores]);
+  }, [
+    geographyMode,
+    styleEpoch,
+    urbanH3Enabled,
+    urbanH3Layer,
+    wardBoundaries,
+    wardGridScores,
+    viirsWardScores,
+  ]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1936,6 +2646,23 @@ export default function MapboxView({
     const handleH3Click = (event: mapboxgl.MapLayerMouseEvent) => {
       if (!onSelectUrbanH3Cell) {
         return;
+      }
+      // If a wider-metro administrative overlay polygon is visible under the click,
+      // let handleAdminClick open the Administrative Reference Card instead of overwriting it.
+      const visibleAdminFillIds = METRO_ADMIN_VISUAL_SPECS.map(
+        (s) => s.fillLayerId,
+      ).filter(
+        (id) =>
+          hasMapLayer(map, id) &&
+          map.getLayoutProperty(id, "visibility") !== "none",
+      );
+      if (visibleAdminFillIds.length > 0) {
+        const adminHits = map.queryRenderedFeatures(event.point, {
+          layers: visibleAdminFillIds,
+        });
+        if (adminHits.length > 0) {
+          return;
+        }
       }
       const cellId = event.features?.[0]?.properties?.h3_cell_id;
       if (!cellId) {
@@ -2043,11 +2770,71 @@ export default function MapboxView({
     };
   }, [
     onSelectUrbanH3Cell,
+    styleEpoch,
     urbanGridCells,
     urbanH3Cells,
     urbanH3Enabled,
     urbanH3Layer,
   ]);
+
+  // Stage 12.4: Metropolitan administrative boundary overlays (Taluks, Municipalities, Gram Panchayats, Villages)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+
+    applyMetroAdminOverlays(
+      map,
+      metroAdminBoundaries,
+      contextOverlays,
+      selectedAdminUnitId,
+      basemapMode,
+    );
+
+    const handleAdminClick = (event: mapboxgl.MapLayerMouseEvent) => {
+      const unit = extractAdminUnitFromFeature(event.features?.[0]);
+      if (!unit || !onSelectAdminUnitRef.current) return;
+      event.originalEvent.stopPropagation();
+      onSelectAdminUnitRef.current(unit);
+    };
+    const handleAdminEnter = () => {
+      map.getCanvas().style.cursor = "pointer";
+    };
+    const handleAdminLeave = () => {
+      map.getCanvas().style.cursor = "";
+    };
+
+    const fillIds = METRO_ADMIN_VISUAL_SPECS.map((s) => s.fillLayerId);
+    fillIds.forEach((id) => {
+      if (hasMapLayer(map, id)) {
+        map.on("click", id, handleAdminClick);
+        map.on("mouseenter", id, handleAdminEnter);
+        map.on("mouseleave", id, handleAdminLeave);
+      }
+    });
+
+    return () => {
+      fillIds.forEach((id) => {
+        if (hasMapLayer(map, id)) {
+          map.off("click", id, handleAdminClick);
+          map.off("mouseenter", id, handleAdminEnter);
+          map.off("mouseleave", id, handleAdminLeave);
+        }
+      });
+    };
+  }, [
+    metroAdminBoundaries,
+    contextOverlays,
+    selectedAdminUnitId,
+    basemapMode,
+    styleEpoch,
+  ]);
+
+  // Stage 12.6: Air Quality overlays (CPCB/KSPCB station points + coarse ~40 km CAMS model grid)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    applyAirQualityOverlays(map, airQualityOverview, contextOverlays, basemapMode);
+  }, [airQualityOverview, contextOverlays, basemapMode, styleEpoch]);
 
   useEffect(() => {
     const map = mapRef.current;

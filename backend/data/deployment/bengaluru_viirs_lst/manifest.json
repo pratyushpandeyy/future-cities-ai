@@ -1,0 +1,61 @@
+{
+  "asset_version": "v1",
+  "stage": "Stage 13 \u2014 Historical Day/Night Urban Heat Intelligence",
+  "generated_at_utc": "2026-12-26T11:04:03.028738+00:00",
+  "product": {
+    "short_name": "VNP21A2",
+    "version": "002",
+    "long_name": "VIIRS/NPP Land Surface Temperature/Emissivity 8-Day L3 Global 1km SIN Grid",
+    "platform": "Suomi-NPP",
+    "sensor": "VIIRS (TIR bands M14 8.55 \u00b5m, M15 10.76 \u00b5m, M16 12.01 \u00b5m)",
+    "algorithm": "Temperature/Emissivity Separation (TES)",
+    "doi": "10.5067/VIIRS/VNP21A2.002",
+    "doi_url": "https://doi.org/10.5067/VIIRS/VNP21A2.002",
+    "provider": "NASA LP DAAC / VIIRS Land SIPS",
+    "license_attribution": "NASA Earthdata Open Data Policy (public domain / open scientific reuse with DOI citation).",
+    "tile": "h25v07",
+    "native_crs_wkt": "PROJCS[\"unnamed\",GEOGCS[\"Unknown datum based upon the custom spheroid\",DATUM[\"Not specified (based on custom spheroid)\",SPHEROID[\"Custom spheroid\",6371007.181,0]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]]],PROJECTION[\"Sinusoidal\"],PARAMETER[\"longitude_of_center\",0],PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],UNIT[\"Meter\",1],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH]]",
+    "native_pixel_resolution_m": 926.625,
+    "native_pixel_area_km2": 0.8586,
+    "scale_factor_k": 0.02,
+    "fill_value": 0
+  },
+  "temporal_coverage": {
+    "start_date": "2021-01-01",
+    "end_date": "2025-12-31",
+    "composite_interval_days": 8,
+    "granules_cataloged": 229,
+    "granules_processed": 229,
+    "download_stats": {
+      "cached": 229,
+      "downloaded": 0,
+      "failed": 0
+    }
+  },
+  "qc_filtering": {
+    "rule": "raw_lst in [7500, 65535] AND (mandatory_qa == 0 OR (mandatory_qa == 1 AND cloud_bits <= 1 AND accuracy_bits <= 2)) AND lst_c in [-20, 80]",
+    "missing_value_policy": "Preserved strictly as NaN/null; never coerced to 0.0."
+  },
+  "spatial_aggregation": {
+    "h3_method": "Exact centroid-to-native-Sinusoidal-pixel lookup (NO upsampling; 4,752 H3 r8 cells mapped onto unique ~926.6 m VIIRS pixels).",
+    "gba_ward_method": "Exact EPSG:32643 area-weighted mean of valid H3 r8 cells via bengaluru_gba_wards_r8_crosswalk_v1.parquet.",
+    "small_ward_threshold_km2": 0.8586,
+    "small_wards_sub_viirs_1km_count": 143
+  },
+  "files": {
+    "bengaluru_viirs_h3_r8_summary_v1.parquet": {
+      "rows": 4752,
+      "bytes": 544951,
+      "sha256": "5dbb8e685b8cc22cb116dff6977c5654b192d40b434140df734e0580d849800b"
+    },
+    "bengaluru_viirs_gba_wards_summary_v1.parquet": {
+      "rows": 369,
+      "bytes": 162700,
+      "sha256": "7ae5ef1f35b284759155b530cb1a9f4121f285c2bcffef485f34432bb37e5033"
+    },
+    "bengaluru_viirs_analysis_v1.json": {
+      "bytes": 15759,
+      "sha256": "d97df092f05ab44054854bb4a26499d1f04e07b9ae01479af84c981a7e640bec"
+    }
+  }
+}

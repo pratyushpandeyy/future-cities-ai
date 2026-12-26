@@ -1,144 +1,72 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, Layers, RotateCcw } from "lucide-react";
+import {
+  AlertTriangle,
+  Building2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Compass,
+  Flame,
+  Info,
+  Layers,
+  Map as MapIcon,
+  RotateCcw,
+  ShieldAlert,
+} from "lucide-react";
 import type { UrbanH3LayerKey } from "@/lib/api/mockClient";
 import {
-  DELTA_LST_COLOR_DOMAIN,
   GBA_CORPORATIONS,
   type GbaCorporationName,
+  type MetroAdminLevelKey,
   type UrbanLstModelsMetadataResponse,
   type UrbanLstPredictionResponse,
+  type ViirsSeasonKey,
 } from "@/lib/api";
+import {
+  BUILDING_HEIGHT_PROVENANCE_DISCLOSURE,
+  DEFAULT_CONTEXT_OVERLAYS,
+  GIS_ANALYTICAL_LAYERS,
+  GIS_CONTEXT_LAYERS,
+  GIS_FUTURE_LAYERS,
+  GIS_LAYER_GROUPS,
+  METRO_ADMIN_OVERLAY_TO_LEVEL,
+  TRACK_B_LIMITATION_DISCLOSURE,
+  getAnalyticalLayerSpec,
+  isLayerCompatibleWithGeography,
+  type BasemapMode,
+  type ContextOverlayKey,
+  type GisLayerGroupKey,
+  type MapContextOverlayState,
+  type MetroAdminOverlayKey,
+} from "@/components/map/mapLayerRegistry";
 
-type LayerGroupKey = "surface_climate" | "urban_vulnerability" | "infrastructure_access";
-
-interface LayerOption {
-  key: UrbanH3LayerKey;
-  label: string;
-  group: LayerGroupKey;
-  nativeResolution: string;
-  unit: string;
-  note: string;
-  dotClass: string;
-  rampClass: string;
-  lowLabel: string;
-  midLabel: string;
-  highLabel: string;
+export interface MetroAdminOverlayStatus {
+  loading?: boolean;
+  available?: boolean;
+  featureCount?: number;
+  unavailableReason?: string | null;
+  error?: string | null;
 }
 
-const LAYER_GROUPS: ReadonlyArray<{ key: LayerGroupKey; title: string }> = [
-  { key: "surface_climate", title: "Surface & Climate" },
-  { key: "urban_vulnerability", title: "Urban Vulnerability" },
-  { key: "infrastructure_access", title: "Infrastructure & Access" },
-];
+const ADMIN_OVERLAY_SWATCH: Partial<Record<ContextOverlayKey, string>> = {
+  gbaBoundary: "bg-emerald-400",
+  municipalityBoundaries: "bg-amber-400",
+  gramPanchayatBoundaries: "bg-sky-400",
+  villageBoundaries: "bg-violet-400",
+  talukBoundaries: "bg-rose-400",
+  airQualityStations: "bg-cyan-400",
+  airQualityModelGrid: "bg-yellow-400",
+};
 
-const LAYER_OPTIONS: LayerOption[] = [
-  {
-    key: "predicted_lst_anomaly",
-    label: "Predicted Surface ΔLST (Track B)",
-    group: "surface_climate",
-    nativeResolution: "~100m Landsat TIRS (30m delivered) → H3 r8",
-    unit: "°C scene-relative daytime ΔLST",
-    note: "Static CatBoost model (13 features). Daytime surface temperature anomaly (~10:30 AM), not 2m air temperature.",
-    dotClass: "bg-amber-400",
-    rampClass: "bg-gradient-to-r from-[#0EA5E9] via-[#94A3B8] to-[#B91C1C]",
-    lowLabel: `≤ ${DELTA_LST_COLOR_DOMAIN.minC.toFixed(1)} °C`,
-    midLabel: "0.0 °C (median)",
-    highLabel: `≥ +${DELTA_LST_COLOR_DOMAIN.maxC.toFixed(1)} °C`,
-  },
-  {
-    key: "heat_hazard",
-    label: "CMIP6 Macro Heat Hazard",
-    group: "surface_climate",
-    nativeResolution: "2.5 arc-min (~4.5 km) WorldClim CMIP6",
-    unit: "0–100 hazard index",
-    note: "Coarse macro-climate projection mapped onto H3 join cells; values repeat across nearby cells.",
-    dotClass: "bg-orange-500",
-    rampClass: "bg-gradient-to-r from-[#FEF08A] via-[#EA580C] to-[#7F1D1D]",
-    lowLabel: "0 (Lower)",
-    midLabel: "50",
-    highLabel: "100 (Extreme)",
-  },
-  {
-    key: "adaptation_priority",
-    label: "Adaptation Priority Index (API)",
-    group: "urban_vulnerability",
-    nativeResolution: "4-dim GBA ward aggregate (H3 r8 + ~4.5 km CMIP6)",
-    unit: "0–100 priority score (Low / Mod / High / Very High)",
-    note: "Equal-weight 0.25H + 0.25E + 0.25S + 0.25A (excludes composite vulnerability). Fixed thresholds: ≥70 Very High, 55–70 High, 40–55 Moderate.",
-    dotClass: "bg-red-500",
-    rampClass: "bg-gradient-to-r from-[#334155] via-[#F59E0B] via-[#EA580C] to-[#DC2626]",
-    lowLabel: "<40 Low",
-    midLabel: "55 High",
-    highLabel: "≥70 Very High",
-  },
-  {
-    key: "composite_heat_vulnerability",
-    label: "Composite Thermal Vulnerability",
-    group: "urban_vulnerability",
-    nativeResolution: "Multi-resolution join (10m – 2.5 arc-min)",
-    unit: "0–100 vulnerability index",
-    note: "IPCC Hazard × Sensitivity × Adaptive Capacity composite across available layers.",
-    dotClass: "bg-rose-500",
-    rampClass: "bg-gradient-to-r from-[#334155] via-[#A855F7] to-[#881337]",
-    lowLabel: "0 (Low)",
-    midLabel: "50",
-    highLabel: "100 (High)",
-  },
-  {
-    key: "heat_sensitivity_proxy",
-    label: "Surface Heat Sensitivity",
-    group: "urban_vulnerability",
-    nativeResolution: "10m native (ESA WorldCover 2021)",
-    unit: "0–100 sensitivity proxy",
-    note: "Land-cover imperviousness and vegetation balance proxy.",
-    dotClass: "bg-amber-600",
-    rampClass: "bg-gradient-to-r from-[#475569] via-[#D97706] to-[#7C2D12]",
-    lowLabel: "0 (Low)",
-    midLabel: "50",
-    highLabel: "100 (High)",
-  },
-  {
-    key: "green_cooling_capacity",
-    label: "Green & Blue Cooling Capacity",
-    group: "urban_vulnerability",
-    nativeResolution: "10m WorldCover + OSM parks",
-    unit: "0–100 cooling capacity",
-    note: "Tree canopy and blue-green cooling infrastructure availability.",
-    dotClass: "bg-emerald-400",
-    rampClass: "bg-gradient-to-r from-[#78350F] via-[#65A30D] to-[#047857]",
-    lowLabel: "0 (Lower)",
-    midLabel: "50",
-    highLabel: "100 (Stronger)",
-  },
-  {
-    key: "population_exposure",
-    label: "Population Exposure (2020)",
-    group: "urban_vulnerability",
-    nativeResolution: "~100m native (WorldPop 2020)",
-    unit: "0–100 exposure index",
-    note: "Baseline 2020 population count zonal sum, not a future demographic projection.",
-    dotClass: "bg-violet-400",
-    rampClass: "bg-gradient-to-r from-[#1E293B] via-[#8B5CF6] to-[#F0ABFC]",
-    lowLabel: "0 (Low)",
-    midLabel: "50",
-    highLabel: "100 (Dense)",
-  },
-  {
-    key: "network_accessibility",
-    label: "Street & Amenity Access",
-    group: "infrastructure_access",
-    nativeResolution: "OSM walking graph + parks/hospitals (H3 r8)",
-    unit: "0–100 access score",
-    note: "Precomputed pedestrian walking-network shortest-path distances (not straight-line) and street connectivity.",
-    dotClass: "bg-teal-400",
-    rampClass: "bg-gradient-to-r from-[#334155] via-[#06B6D4] to-[#2DD4BF]",
-    lowLabel: "0 (Lower)",
-    midLabel: "50",
-    highLabel: "100 (Higher)",
-  },
-];
+const GROUP_ICONS: Record<GisLayerGroupKey, typeof Flame> = {
+  climate: Flame,
+  vulnerability: ShieldAlert,
+  urban_morphology: Building2,
+  accessibility: Compass,
+  administrative: MapIcon,
+};
 
 interface MapLayerDockProps {
   activeLayer: UrbanH3LayerKey;
@@ -159,6 +87,14 @@ interface MapLayerDockProps {
   onCorporationFilterChange?: (corp: GbaCorporationName | null) => void;
   wardCountInView?: number | null;
   partialWardCountInView?: number | null;
+  basemapMode?: BasemapMode;
+  contextOverlays?: MapContextOverlayState;
+  onToggleContextOverlay?: (key: ContextOverlayKey) => void;
+  metroAdminStatus?: Partial<Record<MetroAdminLevelKey, MetroAdminOverlayStatus>>;
+  viirsSeason?: ViirsSeasonKey;
+  onViirsSeasonChange?: (season: ViirsSeasonKey) => void;
+  viirsYear?: number | null;
+  onViirsYearChange?: (year: number | null) => void;
 }
 
 export default function MapLayerDock({
@@ -180,20 +116,49 @@ export default function MapLayerDock({
   onCorporationFilterChange,
   wardCountInView = null,
   partialWardCountInView = null,
+  basemapMode = "dark",
+  contextOverlays = DEFAULT_CONTEXT_OVERLAYS,
+  onToggleContextOverlay,
+  metroAdminStatus = {},
+  viirsSeason = "all",
+  onViirsSeasonChange,
+  viirsYear = null,
+  onViirsYearChange,
 }: MapLayerDockProps) {
   const [expanded, setExpanded] = useState(true);
-  const current =
-    LAYER_OPTIONS.find((item) => item.key === activeLayer) ?? LAYER_OPTIONS[0];
+  const [showProvenance, setShowProvenance] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<GisLayerGroupKey, boolean>>(
+    () =>
+      GIS_LAYER_GROUPS.reduce(
+        (acc, g) => ({ ...acc, [g.key]: g.defaultExpanded }),
+        {} as Record<GisLayerGroupKey, boolean>,
+      ),
+  );
+
+  const current = getAnalyticalLayerSpec(activeLayer);
   const isLst = activeLayer === "predicted_lst_anomaly";
+  const isApiLayer = activeLayer === "adaptation_priority"; // Adaptation Priority Index (API) — GBA ward-level only
+  const isCurrentLayerCompatible = isLayerCompatibleWithGeography(
+    activeLayer,
+    geographyMode,
+  );
+
+  const toggleGroup = (key: GisLayerGroupKey) => {
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   return (
-    <div className="pointer-events-auto absolute bottom-10 left-4 z-30 w-[min(360px,calc(100vw-2rem))] rounded border border-slate-800 bg-[#0B111A]/95 text-slate-200 shadow-xl">
+    <div
+      aria-label="GIS Map Layer Manager"
+      className="pointer-events-auto absolute bottom-10 left-4 z-30 flex max-h-[calc(100vh-9.5rem)] w-[min(352px,calc(100vw-2rem))] flex-col overflow-hidden rounded border border-slate-800 bg-[#0B111A]/95 text-slate-200 shadow-2xl"
+    >
+      {/* Header */}
       <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <Layers size={14} className="text-slate-400" />
+          <Layers size={14} className="text-emerald-400" />
           <span className="text-xs font-medium text-slate-100">Map Layers</span>
           {loading ? (
-            <span className="font-mono text-[10px] text-slate-400">
+            <span className="font-mono text-[10px] text-emerald-300/80">
               Syncing...
             </span>
           ) : null}
@@ -201,7 +166,7 @@ export default function MapLayerDock({
         <div className="flex items-center gap-1.5">
           {geographyMode === "wards" ? (
             <span
-              className="rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
+              className="rounded border border-emerald-500/30 bg-emerald-950/40 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200"
               title="Ward values are area-weighted aggregates of underlying H3 r8 cells"
             >
               H3 r8 → Wards
@@ -214,7 +179,7 @@ export default function MapLayerDock({
                 onClick={() => onResolutionChange(res)}
                 className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
                   h3Resolution === res
-                    ? "bg-slate-700 text-slate-50"
+                    ? "border border-emerald-500/40 bg-emerald-950/50 text-emerald-200"
                     : "text-slate-500 hover:text-slate-300"
                 }`}
                 title={`H3 resolution ${res}`}
@@ -235,42 +200,94 @@ export default function MapLayerDock({
       </div>
 
       {expanded ? (
-        <div className="border-t border-slate-800/80 px-3.5 py-3">
-          {/* Geography selector: H3 Cells vs GBA 369 Wards */}
+        <div className="flex flex-1 flex-col overflow-hidden border-t border-slate-800/80">
+          {/* Explicit Independent Geography Selector: Metropolitan H3 vs GBA Municipal Wards */}
           {onGeographyModeChange ? (
-            <div className="mb-3 space-y-2 border-b border-slate-800/80 pb-2.5">
+            <div className="space-y-2 border-b border-slate-800/80 px-3.5 py-2.5">
               <div
                 role="tablist"
                 aria-label="Map geography mode"
-                className="grid grid-cols-2 gap-1 rounded bg-[#090E16] p-0.5"
+                className="grid grid-cols-2 gap-1.5 rounded bg-[#090E16] p-1"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={geographyMode === "h3"}
                   onClick={() => onGeographyModeChange("h3")}
-                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                  className={`rounded px-2 py-1.5 text-left transition-colors ${
                     geographyMode === "h3"
-                      ? "bg-slate-800 text-slate-50"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-emerald-950/60 text-emerald-100 ring-1 ring-emerald-500/40"
+                      : "text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
                   }`}
                 >
-                  H3 Cells
+                  <span className="block text-[11px] font-semibold">
+                    Metropolitan
+                  </span>
+                  <span className="block font-mono text-[9px] text-slate-400">
+                    4,752 H3 cells · ~3,502 km²
+                  </span>
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={geographyMode === "wards"}
                   onClick={() => onGeographyModeChange("wards")}
-                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                  className={`rounded px-2 py-1.5 text-left transition-colors ${
                     geographyMode === "wards"
-                      ? "bg-slate-800 text-slate-50"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-emerald-950/60 text-emerald-100 ring-1 ring-emerald-500/40"
+                      : "text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
                   }`}
                 >
-                  GBA Wards
+                  <span className="block text-[11px] font-semibold">
+                    GBA Wards
+                  </span>
+                  <span className="block font-mono text-[9px] text-slate-400">
+                    369 official wards · 717 km²
+                  </span>
                 </button>
               </div>
+
+              <p className="text-[10px] leading-4 text-slate-400">
+                {geographyMode === "h3"
+                  ? "Explore climate and urban vulnerability across the wider Bengaluru metropolitan analytical grid."
+                  : "Explore official municipal wards, ward-level vulnerability and adaptation priorities."}
+              </p>
+
+              {geographyMode === "h3" ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-slate-800/70 bg-[#090E16]/80 px-2 py-1.5 text-[9px] text-slate-400">
+                  <span className="inline-flex items-center gap-1.5 text-emerald-200">
+                    <span className="h-0.5 w-3 rounded bg-emerald-400" />
+                    GBA Municipal Boundary
+                  </span>
+                  <span className="font-mono text-slate-400">
+                    Inside GBA (1,043)
+                  </span>
+                  <span className="font-mono text-slate-500">
+                    Outside GBA / Metro (3,709)
+                  </span>
+                </div>
+              ) : null}
+
+              {!isCurrentLayerCompatible && isApiLayer ? (
+                <div
+                  role="status"
+                  className="rounded border border-amber-500/40 bg-amber-950/35 px-2.5 py-2 text-[10px] text-amber-100"
+                >
+                  <p className="font-medium text-amber-200">
+                    Adaptation Priority Index is GBA Wards Only
+                  </p>
+                  <p className="mt-0.5 leading-4 text-amber-100/80">
+                    This index and its Monte Carlo sensitivity rankings are defined only for the 369 official GBA municipal wards (not extrapolated to H3 cells).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onGeographyModeChange("wards")}
+                    className="mt-1.5 rounded border border-emerald-500/50 bg-emerald-950/60 px-2 py-0.5 font-medium text-emerald-200 hover:bg-emerald-900/60"
+                  >
+                    Switch to GBA Wards
+                  </button>
+                </div>
+              ) : null}
 
               {geographyMode === "wards" && onCorporationFilterChange ? (
                 <div>
@@ -290,7 +307,7 @@ export default function MapLayerDock({
                       onClick={() => onCorporationFilterChange(null)}
                       className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
                         corporationFilter === null
-                          ? "border-slate-500 bg-slate-800 text-slate-50"
+                          ? "border-emerald-500/40 bg-emerald-950/40 text-emerald-200"
                           : "border-slate-800 bg-[#090E16] text-slate-400 hover:text-slate-200"
                       }`}
                     >
@@ -303,7 +320,7 @@ export default function MapLayerDock({
                         onClick={() => onCorporationFilterChange(corp)}
                         className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
                           corporationFilter === corp
-                            ? "border-slate-500 bg-slate-800 text-slate-50"
+                            ? "border-emerald-500/40 bg-emerald-950/40 text-emerald-200"
                             : "border-slate-800 bg-[#090E16] text-slate-400 hover:text-slate-200"
                         }`}
                       >
@@ -316,65 +333,317 @@ export default function MapLayerDock({
             </div>
           ) : null}
 
-          {/* Grouped layer list */}
-          <div className="space-y-2.5">
-            {LAYER_GROUPS.map((group) => {
-              const items = LAYER_OPTIONS.filter(
-                (opt) =>
-                  opt.group === group.key &&
-                  (opt.key !== "adaptation_priority" || geographyMode === "wards"),
+          {/* Scrollable 5-Group GIS Layer Tree */}
+          <div className="flex-1 space-y-1 overflow-y-auto px-2.5 py-2">
+            {GIS_LAYER_GROUPS.map((group) => {
+              const Icon = GROUP_ICONS[group.key];
+              const isOpen = openGroups[group.key];
+              const analyticalItems = GIS_ANALYTICAL_LAYERS.filter(
+                (l) => l.group === group.key,
               );
+              const contextItems = GIS_CONTEXT_LAYERS.filter(
+                (l) => l.group === group.key,
+              );
+              const futureItems = GIS_FUTURE_LAYERS.filter(
+                (l) => l.group === group.key,
+              );
+              const hasActiveAnalytical = analyticalItems.some(
+                (l) => l.key === activeLayer,
+              );
+
               return (
-                <div key={group.key}>
-                  <p className="px-2 pb-1 font-mono text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                    {group.title}
-                  </p>
-                  <div className="space-y-0.5">
-                    {items.map((opt) => {
-                      const selected = opt.key === activeLayer;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => onSelectLayer(opt.key)}
-                          className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs transition-colors ${
-                            selected
-                              ? "bg-[#151F2E] font-medium text-slate-50"
-                              : "text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
-                          }`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                selected ? opt.dotClass : "bg-slate-700"
-                              }`}
-                            />
-                            {opt.label}
-                          </span>
-                          {opt.key === "predicted_lst_anomaly" ? (
-                            <span className="font-mono text-[10px] text-amber-300/80">
-                              H3 r8
+                <div
+                  key={group.key}
+                  className="rounded border border-slate-800/60 bg-[#090E16]/60"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.key)}
+                    aria-expanded={isOpen}
+                    className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-slate-800/40"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icon
+                        size={12}
+                        className={
+                          hasActiveAnalytical
+                            ? "text-emerald-400"
+                            : "text-slate-500"
+                        }
+                      />
+                      <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-slate-300">
+                        {group.title}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {hasActiveAnalytical ? (
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      ) : null}
+                      {isOpen ? (
+                        <ChevronDown size={12} className="text-slate-500" />
+                      ) : (
+                        <ChevronRight size={12} className="text-slate-500" />
+                      )}
+                    </span>
+                  </button>
+
+                  {isOpen ? (
+                    <div className="space-y-0.5 border-t border-slate-800/50 px-1.5 py-1.5">
+                      {/* Primary Analytical Choropleths (mutually exclusive radio) */}
+                      {analyticalItems.map((opt) => {
+                        const selected = opt.key === activeLayer;
+                        const scopeTag =
+                          !opt.h3Supported && opt.wardSupported
+                            ? "GBA Wards Only"
+                            : !opt.wardSupported && opt.h3Supported
+                              ? "H3 r8 Only"
+                              : opt.key === "predicted_lst_anomaly"
+                                ? "Static"
+                                : null;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => onSelectLayer(opt.key)}
+                            className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] transition-colors ${
+                              selected
+                                ? "bg-emerald-950/45 font-medium text-slate-50 ring-1 ring-emerald-500/35"
+                                : "text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${
+                                  selected ? opt.dotClass : "bg-slate-700"
+                                }`}
+                              />
+                              <span className="truncate">{opt.label}</span>
                             </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
+                            {scopeTag ? (
+                              <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                                {scopeTag}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+
+                      {/* Stackable Contextual Overlays (checkbox toggles) */}
+                      {contextItems.map((ctx) => {
+                        const checked =
+                          ctx.key === "buildings3d"
+                            ? contextOverlays.buildings3d || basemapMode === "3d"
+                            : contextOverlays[ctx.key];
+                        const metroLevel =
+                          ctx.key in METRO_ADMIN_OVERLAY_TO_LEVEL
+                            ? METRO_ADMIN_OVERLAY_TO_LEVEL[
+                                ctx.key as MetroAdminOverlayKey
+                              ]
+                            : null;
+                        const levelStatus = metroLevel
+                          ? metroAdminStatus[metroLevel]
+                          : undefined;
+                        const swatchClass = ADMIN_OVERLAY_SWATCH[ctx.key];
+                        const isUnavailable = levelStatus?.available === false;
+                        return (
+                          <div key={ctx.key}>
+                            <label
+                              title={ctx.note}
+                              className="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 text-[11px] text-slate-300 transition-colors hover:bg-slate-800/40"
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    onToggleContextOverlay?.(ctx.key)
+                                  }
+                                  className="h-3 w-3 rounded border-slate-600 bg-slate-900 accent-emerald-500"
+                                />
+                                {swatchClass ? (
+                                  <span
+                                    className={`h-2 w-2 shrink-0 rounded-sm ${swatchClass}`}
+                                  />
+                                ) : null}
+                                <span className="truncate">{ctx.label}</span>
+                              </span>
+                              <span className="shrink-0 font-mono text-[9px] text-slate-500">
+                                {levelStatus?.loading ? (
+                                  <span className="text-emerald-300">
+                                    Loading...
+                                  </span>
+                                ) : isUnavailable ? (
+                                  <span className="rounded border border-amber-500/40 bg-amber-950/50 px-1 text-amber-200">
+                                    Unavailable
+                                  </span>
+                                ) : checked &&
+                                  typeof levelStatus?.featureCount ===
+                                    "number" ? (
+                                  <span className="text-slate-300">
+                                    {levelStatus.featureCount.toLocaleString()}
+                                  </span>
+                                ) : (
+                                  ctx.zoomRange
+                                )}
+                              </span>
+                            </label>
+                            {checked &&
+                            (isUnavailable || levelStatus?.error) ? (
+                              <p className="mx-2 mb-1 rounded border border-amber-500/35 bg-amber-950/35 px-2 py-1 text-[10px] leading-4 text-amber-200">
+                                {levelStatus.unavailableReason ??
+                                  levelStatus.error ??
+                                  "Administrative boundary data unavailable for this level."}
+                              </p>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+
+                      {/* Stage 12.8: Subtle 1-click Contextual Heat + AQ View toggle in Climate group */}
+                      {group.key === "climate" && onToggleContextOverlay ? (
+                        <div className="mt-1 border-t border-slate-800/60 pt-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const bothOn =
+                                contextOverlays.airQualityModelGrid &&
+                                contextOverlays.airQualityStations;
+                              if (bothOn) {
+                                onToggleContextOverlay("airQualityModelGrid");
+                                onToggleContextOverlay("airQualityStations");
+                              } else {
+                                if (!contextOverlays.airQualityModelGrid) {
+                                  onToggleContextOverlay("airQualityModelGrid");
+                                }
+                                if (!contextOverlays.airQualityStations) {
+                                  onToggleContextOverlay("airQualityStations");
+                                }
+                              }
+                            }}
+                            aria-pressed={
+                              contextOverlays.airQualityModelGrid &&
+                              contextOverlays.airQualityStations
+                            }
+                            title="Overlay coarse ~40 km CAMS atmospheric grid and CPCB/KSPCB monitoring stations on top of the active Heat layer without manufacturing a ward-level AQ choropleth."
+                            className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1.5 text-left text-[10px] transition-colors ${
+                              contextOverlays.airQualityModelGrid &&
+                              contextOverlays.airQualityStations
+                                ? "border-cyan-500/50 bg-cyan-950/40 text-cyan-100"
+                                : "border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:text-slate-100"
+                            }`}
+                          >
+                            <span className="font-medium">
+                              Contextual Heat + AQ View
+                            </span>
+                            <span className="font-mono text-[9px] uppercase">
+                              {contextOverlays.airQualityModelGrid &&
+                              contextOverlays.airQualityStations
+                                ? "ON"
+                                : "OFF"}
+                            </span>
+                          </button>
+                          <p className="mt-1 px-1 text-[9px] leading-3.5 text-slate-500">
+                            Overlays ~40 km CAMS grid + CAAQMS stations on Heat
+                            (no ward-level AQ heatmap).
+                          </p>
+                        </div>
+                      ) : null}
+
+                      {/* Future / Planned / Drawer-only entries */}
+                      {futureItems.map((fut) => (
+                        <div
+                          key={fut.key}
+                          title={fut.note}
+                          className="flex items-center justify-between gap-2 rounded px-2 py-1 text-[11px] text-slate-500"
+                        >
+                          <span className="truncate">{fut.label}</span>
+                          <span className="shrink-0 rounded border border-slate-800 bg-slate-900/70 px-1 py-0.2 font-mono text-[9px] text-slate-500">
+                            {fut.statusLabel}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               );
             })}
           </div>
 
-          {/* Legend */}
-          <div className="mt-3 border-t border-slate-800/80 pt-3">
-            <div className="flex items-baseline justify-between gap-2 text-[11px]">
-              <span className="font-medium text-slate-200">{current.label}</span>
-              <span className="font-mono text-[10px] text-slate-400">
-                {current.unit}
+          {/* Active Layer Legend, Opacity & Compact Provenance */}
+          <div className="border-t border-slate-800/80 bg-[#0B111A] px-3.5 py-2.5">
+            {(activeLayer === "viirs_day_lst" ||
+              activeLayer === "viirs_night_lst" ||
+              activeLayer === "viirs_day_night_diff") &&
+            onViirsSeasonChange ? (
+              <div className="mb-2.5 space-y-1.5 rounded border border-indigo-500/30 bg-indigo-950/25 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[9px] uppercase tracking-wider text-indigo-200">
+                    VIIRS Historical Window
+                  </span>
+                  {onViirsYearChange ? (
+                    <select
+                      aria-label="VIIRS historical year"
+                      value={viirsYear ?? ""}
+                      onChange={(e) =>
+                        onViirsYearChange(
+                          e.target.value ? Number(e.target.value) : null,
+                        )
+                      }
+                      className="rounded border border-slate-700 bg-[#090E16] px-1.5 py-0.5 font-mono text-[9px] text-slate-200"
+                    >
+                      <option value="">2021–2025 (All)</option>
+                      {[2021, 2022, 2023, 2024, 2025].map((y) => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+                {!viirsYear ? (
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        ["all", "All"],
+                        ["winter", "Winter"],
+                        ["pre_monsoon", "Pre-Mon"],
+                        ["monsoon", "Monsoon"],
+                        ["post_monsoon", "Post-Mon"],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => onViirsSeasonChange(k)}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] transition-colors ${
+                          viirsSeason === k
+                            ? "border-indigo-400/60 bg-indigo-900/50 text-indigo-100"
+                            : "border-slate-800 bg-[#090E16] text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="truncate font-medium text-slate-100">
+                {current.label}
               </span>
+              <button
+                type="button"
+                onClick={() => setShowProvenance((v) => !v)}
+                aria-expanded={showProvenance}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-400 hover:border-emerald-500/40 hover:text-emerald-200"
+              >
+                <Info size={10} />
+                <span>Info</span>
+              </button>
             </div>
 
-            <div className="mt-2">
+            <div className="mt-1.5">
               <div className={`h-2 w-full rounded-sm ${current.rampClass}`} />
               <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-slate-400 tabular-nums">
                 <span>{current.lowLabel}</span>
@@ -383,31 +652,29 @@ export default function MapLayerDock({
                 </span>
                 <span>{current.highLabel}</span>
               </div>
-              {isLst ? (
-                <p className="mt-1 text-[10px] text-slate-500">
-                  Colour scale clipped at ±4.0 °C around 0.0 °C terrestrial median; exact °C
-                  shown on hover and cell inspection.
-                </p>
-              ) : null}
             </div>
 
             <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-slate-400">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="inline-flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1">
                   <span className="h-2 w-2 rounded-xs border border-slate-600 bg-slate-700/60" />
                   Unavailable
                 </span>
                 {geographyMode === "wards" ? (
-                  <span className="inline-flex items-center gap-1.5 text-amber-200/80">
+                  <span className="inline-flex items-center gap-1 text-amber-200/80">
                     <span className="h-2 w-2 rounded-xs border border-dashed border-amber-400 bg-amber-950/30" />
                     Partial
-                    {partialWardCountInView !== null && partialWardCountInView > 0
+                    {partialWardCountInView !== null &&
+                    partialWardCountInView > 0
                       ? ` (${partialWardCountInView})`
                       : ""}
                   </span>
                 ) : null}
               </div>
-              <label htmlFor="map-layer-opacity" className="flex items-center gap-1.5">
+              <label
+                htmlFor="map-layer-opacity"
+                className="flex items-center gap-1.5"
+              >
                 <span>Opacity</span>
                 <input
                   id="map-layer-opacity"
@@ -418,14 +685,45 @@ export default function MapLayerDock({
                   step={0.05}
                   value={opacity}
                   onChange={(e) => onOpacityChange(Number(e.target.value))}
-                  className="w-16 accent-slate-300"
+                  className="w-16 accent-emerald-400"
                 />
               </label>
             </div>
 
-            <p className="mt-2 text-[10px] leading-4 text-slate-400">
-              Native: {current.nativeResolution}. {current.note}
-            </p>
+            {showProvenance ? (
+              <div className="mt-2 space-y-1 rounded border border-slate-800/90 bg-[#090E16] p-2 text-[10px] leading-4 text-slate-300">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="rounded border border-emerald-500/30 bg-emerald-950/40 px-1.5 py-0.5 font-mono text-[9px] text-emerald-200">
+                    {current.epistemicClass}
+                  </span>
+                  <span className="font-mono text-[9px] text-slate-400">
+                    {current.referenceYear}
+                  </span>
+                </div>
+                <p className="text-slate-400">
+                  <strong className="text-slate-200">Source:</strong>{" "}
+                  {current.source}
+                </p>
+                <p className="text-slate-400">
+                  <strong className="text-slate-200">Resolution:</strong>{" "}
+                  {current.nativeResolution}
+                </p>
+                <p className="text-slate-400">
+                  {isLst ? TRACK_B_LIMITATION_DISCLOSURE : current.note}
+                </p>
+                {(contextOverlays.buildings3d || basemapMode === "3d") ? (
+                  <p className="border-t border-slate-800/70 pt-1 text-slate-400">
+                    <strong className="text-slate-200">3D Heights:</strong>{" "}
+                    {BUILDING_HEIGHT_PROVENANCE_DISCLOSURE}
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="mt-1.5 truncate font-mono text-[9px] text-slate-500">
+                {current.epistemicClass} · {current.nativeResolution}
+                {!current.scenarioDependent ? " · Static layer" : ""}
+              </p>
+            )}
 
             {activeLayerError ? (
               <div
@@ -448,26 +746,23 @@ export default function MapLayerDock({
                     className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-800/70 px-1.5 py-0.5 font-medium text-rose-100 hover:bg-rose-900/40"
                   >
                     <RotateCcw size={10} />
-                    Retry
+                    <span>Retry</span>
                   </button>
                 ) : null}
               </div>
             ) : null}
 
-            {isLst ? (
-              <div className="mt-1.5 font-mono text-[10px] text-slate-400">
-                {lstError ? null : h3Resolution !== 8 ? (
-                  <span className="text-amber-300">
-                    Switch to H3 r8 to render Track B predictions (
-                    {lstModels?.eligible_terrestrial_cells ?? 4702} eligible cells).
-                  </span>
-                ) : lstResponse ? (
-                  <span>
-                    {lstResponse.model_version} · {lstResponse.valid_predictions} valid /{" "}
-                    {lstResponse.unavailable_cells} excluded in view
-                  </span>
-                ) : null}
-              </div>
+            {isLst && lstError && !activeLayerError ? (
+              <p className="mt-1.5 text-[10px] text-amber-300/90">
+                Track B unavailable: {lstError}
+              </p>
+            ) : null}
+            {isLst && lstResponse && !lstError ? (
+              <p className="mt-1 font-mono text-[9px] text-slate-500 tabular-nums">
+                {lstResponse.valid_predictions.toLocaleString()} valid ·{" "}
+                {lstResponse.unavailable_cells} excluded ·{" "}
+                {lstModels?.tracks?.[1]?.model_version ?? lstResponse.model_version}
+              </p>
             ) : null}
           </div>
         </div>

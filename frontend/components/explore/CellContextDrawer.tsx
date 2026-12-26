@@ -6,6 +6,8 @@ import { ArrowUpRight, Sparkles, X } from "lucide-react";
 import ClimateAdvisorPanel, {
   type ClimateAdvisorContext,
 } from "@/components/advisor/ClimateAdvisorPanel";
+import EvidenceQualityStrip from "@/components/explore/EvidenceQualityStrip";
+import HistoricalDayNightHeatSection from "@/components/explore/HistoricalDayNightHeatSection";
 import {
   buildAdvisorScenarioKey,
   resolveClimateModelParam,
@@ -190,6 +192,28 @@ export default function CellContextDrawer({
           role="tabpanel"
           className={activeTab === "telemetry" ? "divide-y divide-slate-800/80" : "hidden"}
         >
+          {/* 0. Evidence Quality & Uncertainty Strip */}
+          <div className="py-3">
+            <EvidenceQualityStrip
+              evidenceTypes={[
+                "Modelled ML",
+                "Projected Climate",
+                "Measured Remote Sensing",
+                "Proxy",
+              ]}
+              completenessStatus={
+                accessibilityCell?.score_completeness ??
+                (lstAvailable ? "complete" : "partial")
+              }
+              cmip6TmaxMedian={climateCell?.future_tmax_c?.value ?? null}
+              cmip6TmaxMin={climateCell?.future_tmax_c?.ensemble_min ?? null}
+              cmip6TmaxMax={climateCell?.future_tmax_c?.ensemble_max ?? null}
+              cmip6GcmCount={climateCell?.future_tmax_c?.gcm_count ?? null}
+              includeTrackBNote={true}
+              variant="compact"
+            />
+          </div>
+
           {/* 1. Modelled Surface Heat (Track B ΔLST) */}
           <section className="py-3.5">
             <div className="flex items-baseline justify-between gap-2">
@@ -236,6 +260,13 @@ export default function CellContextDrawer({
             ~100m native TIRS). Not 2m air temperature or UTCI.
           </p>
         </section>
+
+        {/* 1b. Historical Day/Night Satellite LST (Stage 13 — NASA VIIRS VNP21A2.002) */}
+        <HistoricalDayNightHeatSection
+          scope="h3_r8_cell"
+          unitId={cellId}
+          variant="compact"
+        />
 
         {/* 2. Live Atmospheric Conditions (Open-Meteo) */}
         <section className="py-3.5">
