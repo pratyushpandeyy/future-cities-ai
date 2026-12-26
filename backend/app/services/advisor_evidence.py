@@ -69,10 +69,13 @@ class AdvisorEvidenceRequest(BaseModel):
     h3_cell_id: str | None = None
     ward_uid: str | None = None
     comparison_ward_uid: str | None = None
+    admin_level: Literal["municipality", "gram_panchayat", "village", "taluk"] | None = None
+    admin_unit_id: str | None = None
+    comparison_admin_unit_id: str | None = None
     neighbourhood: str | None = None
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
-    requested_aggregation: Literal["cell", "ward", "neighbourhood", "city_wide"] = "cell"
+    requested_aggregation: Literal["cell", "ward", "admin_unit", "neighbourhood", "city_wide"] = "cell"
     scenario: str = "ssp245"
     warming_level: float | None = Field(default=None, ge=1.0, le=4.0)
     climate_model: str | None = None
@@ -89,7 +92,12 @@ class AdvisorEvidenceRequest(BaseModel):
 
 class SpatialScopeMetadata(BaseModel):
     input_mode: Literal[
-        "h3_cell", "gba_ward", "neighbourhood_centroid", "coordinates", "unresolved"
+        "h3_cell",
+        "gba_ward",
+        "metro_admin_unit",
+        "neighbourhood_centroid",
+        "coordinates",
+        "unresolved",
     ]
     city: str = "bengaluru"
     resolved_h3_cell_id: str | None = None
@@ -97,12 +105,18 @@ class SpatialScopeMetadata(BaseModel):
     resolved_ward_uid: str | None = None
     resolved_ward_name: str | None = None
     resolved_corporation: str | None = None
+    resolved_admin_level: str | None = None
+    resolved_admin_unit_id: str | None = None
+    resolved_admin_unit_name: str | None = None
     centroid_latitude: float | None = None
     centroid_longitude: float | None = None
     requested_neighbourhood: str | None = None
-    requested_aggregation: Literal["cell", "ward", "neighbourhood", "city_wide"] = "cell"
+    requested_aggregation: Literal["cell", "ward", "admin_unit", "neighbourhood", "city_wide"] = "cell"
     spatial_aggregation_status: Literal[
-        "supported_single_cell", "supported_gba_ward", "unavailable"
+        "supported_single_cell",
+        "supported_gba_ward",
+        "supported_metro_admin_unit",
+        "unavailable",
     ]
     spatial_aggregation_note: str
 
@@ -364,6 +378,11 @@ class AdvisorStructuredEvidence(BaseModel):
     climate_projection: ClimateProjectionEvidence
     urban_context: UrbanContextEvidence
     ward_evidence: WardAdvisorEvidence | None = None
+    metro_admin_evidence: dict[str, Any] | None = None
+    multi_hazard_context: dict[str, Any] | None = None
+    historical_viirs_heat: dict[str, Any] | None = None
+    spatial_heat_analysis: dict[str, Any] | None = None
+    adaptation_decision_intelligence: dict[str, Any] | None = None
     scientific_guardrails: list[str] = Field(
         default_factory=lambda: list(CORE_SCIENTIFIC_GUARDRAILS)
     )
@@ -1215,10 +1234,16 @@ def _build_ward_structured_evidence(
                     "name": a.name,
                     "category": a.category,
                     "suitability_category": a.suitability_category,
+                    "suitability_score": a.suitability_score,
                     "evidence_quality": a.evidence_quality,
+                    "evidence_confidence": a.evidence_confidence,
+                    "evidence_confidence_rationale": a.evidence_confidence_rationale,
+                    "implementation_feasibility_status": a.implementation_feasibility_status,
                     "indicative_time_horizon": a.indicative_time_horizon,
                     "indicative_complexity": a.indicative_complexity,
                     "problem_addressed": a.problem_addressed,
+                    "scoring_breakdown": [f.model_dump() for f in a.scoring_breakdown],
+                    "lower_rank_explanation": a.lower_rank_explanation,
                     "supporting_indicators": [
                         {
                             "indicator_key": si.indicator_key,
@@ -1495,6 +1520,158 @@ def _build_ward_structured_evidence(
     if ward.is_small_ward_sub_h3_r8 and ward.underlying_resolution_warning:
         guardrails.append(ward.underlying_resolution_warning)
 
+    # Stage 12.8: Attach regional CAMS multi-hazard context for GBA ward (preserving shared-node disclosure)
+    from app.services.air_quality_intelligence import (
+        get_nearest_caaqms_stations,
+        nearest_cams_grid_node,
+    )
+    from app.services.multi_hazard_intelligence import (
+        MULTI_HAZARD_GUARDRAILS,
+        _gba_ward_counts_by_cams_node,
+        classify_multi_hazard_combination,
+    )
+
+    w_cams_id, w_cams_lat, w_cams_lon = nearest_cams_grid_node(
+        ward.centroid_latitude, ward.centroid_longitude
+    )
+    w_shared_count = _gba_ward_counts_by_cams_node().get(w_cams_id, 1)
+    w_comp_cams_id: str | None = None
+    if comp_uid:
+        try:
+            from app.services.urban_ward_aggregation import get_urban_ward_detail
+
+            c_det = get_urban_ward_detail(comp_uid, year=request.year, scenario=request.scenario, month=month)
+            w_comp_cams_id, _, _ = nearest_cams_grid_node(
+                c_det.ward.centroid_latitude, c_det.ward.centroid_longitude
+            )
+        except Exception:
+            w_comp_cams_id = None
+
+    w_haz = m.vulnerability.heat_hazard.value
+    w_api_score = (
+        adaptation_priority_payload.get("priority_score")
+        if adaptation_priority_payload
+        else None
+    )
+    # Stage 13.0A: Strictly separate CMIP6 heat hazard from Stage 7 adaptation priority
+    w_is_elev_heat_hazard: bool | None = None if w_haz is None else (w_haz >= 55.0)
+    w_is_elev_api: bool | None = (
+        None if w_api_score is None else (float(w_api_score) >= 55.0)
+    )
+    # Stage 13.0B: Never compare instantaneous hourly CAMS PM2.5/PM10 against CPCB 24-hour NAAQS
+    w_is_elev_aq: bool | None = (
+        None
+        if live_ev.availability == "unavailable" or live_ev.us_aqi is None
+        else (live_ev.us_aqi > 100.0)
+    )
+    w_mh = classify_multi_hazard_combination(
+        is_elevated_heat=w_is_elev_heat_hazard,
+        is_elevated_aq=w_is_elev_aq,
+        heat_completeness=detail.ward.ward_data_completeness if hasattr(detail.ward, "ward_data_completeness") else "complete",
+        aq_completeness="complete" if live_ev.availability == "available" else ("partial" if live_ev.availability == "partial" else "unavailable"),
+        heat_temporal_basis=f"CMIP6 {m.cmip6.resolved_climate_period or request.year} ({m.cmip6.scenario.upper()}) + static 2021–2025 Track B ΔLST",
+        aq_temporal_basis=f"live CAMS snapshot ({getattr(live_ev, 'air_quality_observation_time_utc', None) or 'UTC'})",
+        heat_spatial_res="GBA ward aggregate of H3 r8 (~0.74 km²) + CMIP6 ~4.5 km",
+        cams_node_id=w_cams_id,
+        shared_ward_count=w_shared_count,
+    )
+    w_nearest_st = get_nearest_caaqms_stations(ward.centroid_latitude, ward.centroid_longitude, limit=1)
+    ward_multi_hazard_payload = {
+        **w_mh.model_dump(),
+        "is_elevated_heat_hazard": w_is_elev_heat_hazard,
+        "is_elevated_adaptation_priority": w_is_elev_api,
+        "heat_vulnerability_context": (
+            f"Composite thermal vulnerability={m.vulnerability.composite_vulnerability.value}, "
+            f"heat sensitivity={m.vulnerability.heat_sensitivity.value}, "
+            f"green cooling={m.vulnerability.green_cooling.value}."
+        ),
+        "aq_averaging_period_note": (
+            "Live Open-Meteo CAMS PM2.5/PM10 are instantaneous hourly values and are NOT compared against CPCB 24-hour NAAQS standards."
+        ),
+        "cams_grid_node_id": w_cams_id,
+        "cams_grid_coords": {"latitude": w_cams_lat, "longitude": w_cams_lon},
+        "shared_gba_ward_count_on_node": w_shared_count,
+        "shared_cams_grid_with_comparison": (
+            w_cams_id == w_comp_cams_id if w_comp_cams_id else None
+        ),
+        "nearest_caaqms_station": w_nearest_st[0].model_dump() if w_nearest_st else None,
+        "guardrails": list(MULTI_HAZARD_GUARDRAILS),
+    }
+
+    # Stage 13: Attach historical NASA VIIRS VNP21A2.002 day/night LST evidence for GBA ward
+    ward_viirs_payload: dict[str, Any] | None = None
+    try:
+        from app.services.historical_heat_intelligence import (
+            compare_historical_heat_units,
+            get_historical_heat_ward_detail,
+        )
+
+        v_det = get_historical_heat_ward_detail(ward_uid)
+        ward_viirs_payload = {
+            "product": "NASA VIIRS VNP21A2.002 (8-Day 1 km Day/Night LST&E, TES algorithm)",
+            "doi": v_det.doi_url,
+            "temporal_window": v_det.temporal_window,
+            "native_resolution_m": v_det.native_resolution_m,
+            "day_lst_median_c": v_det.day_lst_median_c,
+            "night_lst_median_c": v_det.night_lst_median_c,
+            "day_night_diff_c": v_det.day_night_diff_c,
+            "paired_day_night_diff_c": v_det.paired_day_night_diff_c,
+            "day_anomaly_vs_metro_c": v_det.day_anomaly_vs_metro_c,
+            "night_anomaly_vs_metro_c": v_det.night_anomaly_vs_metro_c,
+            "day_valid_fraction": v_det.day_valid_fraction,
+            "night_valid_fraction": v_det.night_valid_fraction,
+            "day_obs_count": v_det.day_obs_count,
+            "night_obs_count": v_det.night_obs_count,
+            "unique_viirs_pixel_count": v_det.unique_viirs_pixel_count,
+            "is_small_ward_sub_viirs_1km": v_det.is_small_ward_sub_viirs_1km,
+            "resolution_warning": v_det.resolution_warning,
+            "persistent_day_warmth": v_det.persistent_day_warmth,
+            "persistent_night_warmth": v_det.persistent_night_warmth,
+            "persistent_day_and_night_warmth": v_det.persistent_day_and_night_warmth,
+            "small_diurnal_cooling_with_warm_night": v_det.small_diurnal_cooling_with_warm_night,
+            "seasonal_profiles": [s.model_dump() for s in v_det.seasonal_profiles],
+        }
+        if comp_uid:
+            try:
+                v_cmp = compare_historical_heat_units("gba_ward", ward_uid, comp_uid)
+                ward_viirs_payload["comparison"] = {
+                    "unit_b_name": v_cmp.unit_b.unit_name,
+                    "day_lst_diff_a_minus_b_c": v_cmp.day_lst_diff_a_minus_b_c,
+                    "night_lst_diff_a_minus_b_c": v_cmp.night_lst_diff_a_minus_b_c,
+                    "diurnal_range_diff_a_minus_b_c": v_cmp.diurnal_range_diff_a_minus_b_c,
+                    "spatial_support_note": v_cmp.spatial_support_note,
+                }
+            except Exception:
+                pass
+    except Exception:
+        ward_viirs_payload = None
+
+    # Stage 16: Attach spatially robust urban heat analysis evidence (Moran's I, LISA, urban vs peri-urban)
+    ward_spatial_heat_payload: dict[str, Any] | None = None
+    try:
+        from app.services.spatial_heat_analysis import build_advisor_spatial_heat_evidence
+
+        ward_spatial_heat_payload = build_advisor_spatial_heat_evidence(ward_uid=ward_uid)
+    except Exception:
+        ward_spatial_heat_payload = None
+
+    # Stage 17: Attach unified ward adaptation decision intelligence (observations vs projections vs screening hypotheses)
+    ward_decision_payload: dict[str, Any] | None = None
+    try:
+        from app.services.adaptation_decision_intelligence import (
+            build_advisor_adaptation_decision_evidence,
+        )
+
+        ward_decision_payload = build_advisor_adaptation_decision_evidence(
+            ward_uid=ward_uid,
+            year=request.year,
+            scenario=request.scenario,
+            model=request.climate_model,
+            month=month,
+        )
+    except Exception:
+        ward_decision_payload = None
+
     return AdvisorStructuredEvidence(
         generated_at_utc=datetime.now(timezone.utc).isoformat(),
         spatial_scope=scope,
@@ -1503,6 +1680,365 @@ def _build_ward_structured_evidence(
         climate_projection=climate_ev,
         urban_context=urban_ev,
         ward_evidence=ward_ev,
+        multi_hazard_context=ward_multi_hazard_payload,
+        historical_viirs_heat=ward_viirs_payload,
+        spatial_heat_analysis=ward_spatial_heat_payload,
+        adaptation_decision_intelligence=ward_decision_payload,
+        scientific_guardrails=guardrails,
+        unavailable_sections=unavailable_sections,
+    )
+
+
+def _build_metro_admin_structured_evidence(
+    request: AdvisorEvidenceRequest,
+) -> AdvisorStructuredEvidence:
+    """Build grounded Stage 12.5 structured evidence for a metropolitan administrative unit."""
+    from app.services.admin_analytics_aggregation import get_admin_unit_profile
+
+    month = request.month or 4
+    level = request.admin_level
+    unit_id = (request.admin_unit_id or "").strip()
+    if not level or not unit_id:
+        raise ValueError("Both admin_level and admin_unit_id are required for admin_unit evidence.")
+
+    profile = get_admin_unit_profile(
+        level=level,
+        unit_id=unit_id,
+        year=request.year,
+        scenario=request.scenario,
+        model=request.climate_model,
+        month=month,
+    )
+    unit = profile.unit
+    m = profile.metrics
+
+    scope = SpatialScopeMetadata(
+        input_mode="metro_admin_unit",
+        resolved_admin_level=unit.admin_level,
+        resolved_admin_unit_id=unit.admin_id,
+        resolved_admin_unit_name=unit.name,
+        centroid_latitude=unit.centroid_lat,
+        centroid_longitude=unit.centroid_lon,
+        requested_aggregation="admin_unit",
+        spatial_aggregation_status="supported_metro_admin_unit",
+        spatial_aggregation_note=(
+            f"Area-weighted H3 r8 aggregate for {unit.admin_level_label} '{unit.name}' "
+            f"({unit.area_km2:.2f} km², {unit.intersecting_h3_cell_count} intersecting H3 r8 cells, "
+            f"{unit.h3_coverage_fraction * 100:.1f}% H3 grid coverage)."
+        ),
+    )
+
+    lst_val = m.track_b_lst.predicted_delta_lst_c
+    surface_ev = SurfaceHeatModelEvidence(
+        availability="available" if lst_val.value is not None else "unavailable",
+        status=lst_val.completeness_status,
+        predicted_delta_lst_c=lst_val.value,
+        model_track="track_b_static_v1",
+        model_version=m.track_b_lst.model_version,
+        model_sha256=m.track_b_lst.model_sha256,
+        spatial_resolution=(
+            f"Area-weighted {unit.admin_level_label} aggregate of H3 r8 (~0.74 km²) over "
+            f"{unit.intersecting_h3_cell_count} intersecting cells (~100m native Landsat TIRS)"
+        ),
+        unavailable_reason=(
+            None
+            if lst_val.value is not None
+            else f"No valid terrestrial Track B H3 cells intersect {unit.name}."
+        ),
+    )
+
+    live_ev = _gather_live_atmospheric(scope, include_live=request.include_live_environment)
+
+    prim_avail: Literal["available", "partial", "unavailable"] = (
+        "available"
+        if m.cmip6.tmax_c.completeness_status == "complete"
+        else ("partial" if m.cmip6.tmax_c.value is not None else "unavailable")
+    )
+    primary_climate = ClimateScenarioProjectionItem(
+        availability=prim_avail,
+        resolved_ssp=m.cmip6.resolved_ssp,
+        ssp_label=m.cmip6.ssp_label,
+        model=m.cmip6.model,
+        is_ensemble=m.cmip6.is_ensemble,
+        requested_year=m.cmip6.year,
+        resolved_period=m.cmip6.resolved_climate_period,
+        month=m.cmip6.month,
+        tmax_c=m.cmip6.tmax_c.value,
+        tmin_c=m.cmip6.tmin_c.value,
+        prec_mm=m.cmip6.precipitation_mm.value,
+        tmax_ensemble_min_c=m.cmip6.tmax_c.ensemble_min,
+        tmax_ensemble_max_c=m.cmip6.tmax_c.ensemble_max,
+        tmin_ensemble_min_c=m.cmip6.tmin_c.ensemble_min,
+        tmin_ensemble_max_c=m.cmip6.tmin_c.ensemble_max,
+        prec_ensemble_min_mm=m.cmip6.precipitation_mm.ensemble_min,
+        prec_ensemble_max_mm=m.cmip6.precipitation_mm.ensemble_max,
+    )
+
+    comparison_climate: ClimateScenarioProjectionItem | None = None
+    scenario_delta: dict[str, float | None] | None = None
+    if request.comparison_scenario or request.comparison_year is not None:
+        comp_profile = get_admin_unit_profile(
+            level=level,
+            unit_id=unit_id,
+            year=request.comparison_year or request.year,
+            scenario=request.comparison_scenario or request.scenario,
+            model=request.comparison_climate_model or request.climate_model,
+            month=request.comparison_month or month,
+        )
+        cm = comp_profile.metrics.cmip6
+        comp_avail: Literal["available", "partial", "unavailable"] = (
+            "available"
+            if cm.tmax_c.completeness_status == "complete"
+            else ("partial" if cm.tmax_c.value is not None else "unavailable")
+        )
+        comparison_climate = ClimateScenarioProjectionItem(
+            availability=comp_avail,
+            resolved_ssp=cm.resolved_ssp,
+            ssp_label=cm.ssp_label,
+            model=cm.model,
+            is_ensemble=cm.is_ensemble,
+            requested_year=cm.year,
+            resolved_period=cm.resolved_climate_period,
+            month=cm.month,
+            tmax_c=cm.tmax_c.value,
+            tmin_c=cm.tmin_c.value,
+            prec_mm=cm.precipitation_mm.value,
+            tmax_ensemble_min_c=cm.tmax_c.ensemble_min,
+            tmax_ensemble_max_c=cm.tmax_c.ensemble_max,
+            tmin_ensemble_min_c=cm.tmin_c.ensemble_min,
+            tmin_ensemble_max_c=cm.tmin_c.ensemble_max,
+            prec_ensemble_min_mm=cm.precipitation_mm.ensemble_min,
+            prec_ensemble_max_mm=cm.precipitation_mm.ensemble_max,
+        )
+        if primary_climate.tmax_c is not None and comparison_climate.tmax_c is not None:
+            scenario_delta = {
+                "tmax_delta_c": _safe_float(
+                    comparison_climate.tmax_c - primary_climate.tmax_c, 2
+                ),
+                "tmin_delta_c": (
+                    _safe_float(comparison_climate.tmin_c - primary_climate.tmin_c, 2)
+                    if primary_climate.tmin_c is not None
+                    and comparison_climate.tmin_c is not None
+                    else None
+                ),
+                "precipitation_delta_mm": (
+                    _safe_float(
+                        comparison_climate.prec_mm - primary_climate.prec_mm,
+                        1,
+                    )
+                    if primary_climate.prec_mm is not None
+                    and comparison_climate.prec_mm is not None
+                    else None
+                ),
+            }
+
+    climate_ev = ClimateProjectionEvidence(
+        availability=prim_avail,
+        primary=primary_climate,
+        comparison=comparison_climate,
+        scenario_delta=scenario_delta,
+    )
+
+    urban_ev = UrbanContextEvidence(
+        availability="available" if m.land_cover.built_up_fraction.value is not None else "unavailable",
+        land_cover_fractions={
+            "tree_cover_fraction": m.land_cover.tree_cover_fraction.value,
+            "built_up_fraction": m.land_cover.built_up_fraction.value,
+            "water_fraction": m.land_cover.water_fraction.value,
+        },
+        population_density_per_km2=m.population.worldpop_density_per_km2_estimate.value
+        if m.population.worldpop_density_per_km2_estimate
+        else None,
+        vulnerability_context={
+            "composite_vulnerability": m.vulnerability.composite_vulnerability.value,
+            "heat_hazard": m.vulnerability.heat_hazard.value,
+            "heat_sensitivity": m.vulnerability.heat_sensitivity.value,
+            "green_cooling": m.vulnerability.green_cooling.value,
+            "population_exposure": m.vulnerability.population_exposure.value,
+            "network_accessibility": m.accessibility.network_accessibility_score.value,
+            "nearest_park_walk_m": m.accessibility.nearest_park_walk_m.value,
+            "nearest_hospital_walk_m": m.accessibility.nearest_hospital_walk_m.value,
+        },
+        vulnerability_status=m.vulnerability.composite_vulnerability.completeness_status,
+    )
+
+    comparison_unit_payload: dict[str, Any] | None = None
+    comp_uid = (request.comparison_admin_unit_id or "").strip()
+    if comp_uid and comp_uid != unit.admin_id:
+        try:
+            cp = get_admin_unit_profile(
+                level=level,
+                unit_id=comp_uid,
+                year=request.year,
+                scenario=request.scenario,
+                model=request.climate_model,
+                month=month,
+            )
+            comparison_unit_payload = {
+                "admin_id": cp.unit.admin_id,
+                "name": cp.unit.name,
+                "admin_level": cp.unit.admin_level,
+                "area_km2": cp.unit.area_km2,
+                "h3_coverage_fraction": cp.unit.h3_coverage_fraction,
+                "overall_completeness": cp.overall_completeness,
+                "predicted_delta_lst_c": cp.metrics.track_b_lst.predicted_delta_lst_c.value,
+                "cmip6_tmax_c": cp.metrics.cmip6.tmax_c.value,
+                "heat_hazard": cp.metrics.vulnerability.heat_hazard.value,
+                "composite_vulnerability": cp.metrics.vulnerability.composite_vulnerability.value,
+                "green_cooling": cp.metrics.vulnerability.green_cooling.value,
+                "population_exposure": cp.metrics.vulnerability.population_exposure.value,
+                "network_accessibility": cp.metrics.accessibility.network_accessibility_score.value,
+            }
+        except Exception:
+            comparison_unit_payload = None
+
+    # Stage 12.6: Attach structured Air Quality intelligence (CAAQMS proximity + native CAMS grid node)
+    from app.services.air_quality_intelligence import (
+        CAMS_NATIVE_RESOLUTION_TEXT,
+        SOURCE_ATTRIBUTION_DISCLAIMER,
+        get_nearest_caaqms_stations,
+        nearest_cams_grid_node,
+    )
+
+    aq_lat = float(unit.centroid_lat or 12.9716)
+    aq_lon = float(unit.centroid_lon or 77.5946)
+    cams_node_id, cams_lat, cams_lon = nearest_cams_grid_node(aq_lat, aq_lon)
+    nearest_stations = get_nearest_caaqms_stations(aq_lat, aq_lon, limit=3)
+    comp_cams_node_id: str | None = None
+    if comparison_unit_payload and request.comparison_admin_unit_id:
+        try:
+            from app.services.admin_analytics_aggregation import (
+                get_metro_admin_analytics_store,
+            )
+
+            c_meta = get_metro_admin_analytics_store().units_by_level[level].get(
+                request.comparison_admin_unit_id
+            )
+            if c_meta and c_meta.centroid_lat and c_meta.centroid_lon:
+                comp_cams_node_id, _, _ = nearest_cams_grid_node(
+                    c_meta.centroid_lat, c_meta.centroid_lon
+                )
+        except Exception:
+            comp_cams_node_id = None
+
+    air_quality_intel_payload = {
+        "cams_grid_node_id": cams_node_id,
+        "cams_grid_node_coords": {"latitude": cams_lat, "longitude": cams_lon},
+        "cams_native_resolution": CAMS_NATIVE_RESOLUTION_TEXT,
+        "measurement_category_model": "atmospheric_model_estimate",
+        "measurement_category_station": "ground_monitoring_station",
+        "live_model_pollutants": {
+            "pm2_5_ug_m3": live_ev.pm2_5_ug_m3,
+            "pm10_ug_m3": live_ev.pm10_ug_m3,
+            "us_aqi": live_ev.us_aqi,
+            "european_aqi": live_ev.european_aqi,
+            "observation_time_utc": getattr(live_ev, "air_quality_observation_time_utc", None)
+            or getattr(live_ev, "weather_observation_time_utc", None),
+            "availability": live_ev.availability,
+        },
+        "nearest_caaqms_stations": [
+            {
+                "station_id": s.station_id,
+                "name": s.name,
+                "operator": s.operator,
+                "distance_km": s.distance_km,
+                "inside_gba": s.inside_gba,
+                "observation_status": s.observation_status,
+            }
+            for s in nearest_stations
+        ],
+        "shared_cams_grid_with_comparison": (
+            cams_node_id == comp_cams_node_id if comp_cams_node_id else None
+        ),
+        "source_attribution_disclaimer": SOURCE_ATTRIBUTION_DISCLAIMER,
+    }
+
+    metro_admin_payload = {
+        "unit": unit.model_dump(),
+        "overall_completeness": profile.overall_completeness,
+        "underlying_resolution_warning": profile.underlying_resolution_warning,
+        "metrics": m.model_dump(),
+        "comparison_unit": comparison_unit_payload,
+        "adaptation_priority_status": profile.adaptation_priority_status,
+        "adaptation_priority_note": profile.adaptation_priority_note,
+        "air_quality_assessment": profile.air_quality_assessment.model_dump(),
+        "air_quality_intelligence": air_quality_intel_payload,
+        "methodology": profile.methodology,
+        "provenance": profile.provenance,
+    }
+
+    guardrails = list(CORE_SCIENTIFIC_GUARDRAILS) + [
+        f"This profile aggregates H3 r8 cells (~0.74 km²) to {unit.admin_level_label} '{unit.name}' using exact EPSG:32643 intersections.",
+        "GBA-only Adaptation Priority Index (API) is NOT available for non-GBA administrative units.",
+        "WorldPop population exposure and density estimates are NOT population headcount totals.",
+        "Live CAMS air quality (~40 km native atmospheric model) is NOT ground-station observed and must not be attributed to road dust or vehicles.",
+        "Any Indian AQI derived from CAMS model data must be labelled 'CPCB-method-derived AQI estimate (based on CAMS)', NOT an official CPCB-observed station AQI.",
+        "A 365-day CAMS archive is a rolling one-year retrospective archive, NOT multi-year historical pollution intelligence.",
+        "Do not mix US EPA AQI, European EEA AQI, and CPCB-method-derived AQI estimates.",
+    ]
+
+    unavailable_sections: list[str] = []
+    if surface_ev.availability == "unavailable":
+        unavailable_sections.append("surface_heat_model")
+    if climate_ev.availability == "unavailable":
+        unavailable_sections.append("climate_projection")
+    if m.accessibility.accessibility_completeness_status == "unavailable":
+        unavailable_sections.append("accessibility")
+
+    # Stage 12.8: Multi-hazard combination context for metropolitan admin unit
+    from app.services.multi_hazard_intelligence import (
+        MULTI_HAZARD_GUARDRAILS,
+        classify_multi_hazard_combination,
+    )
+
+    ma_haz = m.vulnerability.heat_hazard.value
+    ma_comp = m.vulnerability.composite_vulnerability.value
+    # Stage 13.0A: Strictly separate CMIP6 heat hazard from composite vulnerability context
+    ma_is_elev_heat_hazard: bool | None = None if ma_haz is None else (ma_haz >= 55.0)
+    # Stage 13.0B: Never compare instantaneous hourly CAMS PM2.5/PM10 against CPCB 24-hour NAAQS
+    ma_is_elev_aq: bool | None = (
+        None
+        if live_ev.availability == "unavailable" or live_ev.us_aqi is None
+        else (live_ev.us_aqi > 100.0)
+    )
+    ma_mh = classify_multi_hazard_combination(
+        is_elevated_heat=ma_is_elev_heat_hazard,
+        is_elevated_aq=ma_is_elev_aq,
+        heat_completeness=profile.overall_completeness,
+        aq_completeness="complete" if live_ev.availability == "available" else ("partial" if live_ev.availability == "partial" else "unavailable"),
+        heat_temporal_basis=f"CMIP6 {m.cmip6.resolved_climate_period or request.year} ({m.cmip6.scenario.upper()}) + static 2021–2025 Track B ΔLST",
+        aq_temporal_basis=f"live CAMS snapshot ({getattr(live_ev, 'air_quality_observation_time_utc', None) or 'UTC'})",
+        heat_spatial_res=f"{unit.admin_level_label} aggregate of H3 r8 (~0.74 km²) + CMIP6 ~4.5 km",
+        cams_node_id=cams_node_id,
+    )
+    metro_multi_hazard_payload = {
+        **ma_mh.model_dump(),
+        "is_elevated_heat_hazard": ma_is_elev_heat_hazard,
+        "is_elevated_adaptation_priority": None,
+        "heat_vulnerability_context": (
+            f"Composite thermal vulnerability={ma_comp}, "
+            f"heat sensitivity={m.vulnerability.heat_sensitivity.value}, "
+            f"green cooling={m.vulnerability.green_cooling.value}."
+        ),
+        "aq_averaging_period_note": (
+            "Live Open-Meteo CAMS PM2.5/PM10 are instantaneous hourly values and are NOT compared against CPCB 24-hour NAAQS standards."
+        ),
+        "cams_grid_node_id": cams_node_id,
+        "shared_cams_grid_with_comparison": air_quality_intel_payload.get(
+            "shared_cams_grid_with_comparison"
+        ),
+        "guardrails": list(MULTI_HAZARD_GUARDRAILS),
+    }
+
+    return AdvisorStructuredEvidence(
+        generated_at_utc=datetime.now(timezone.utc).isoformat(),
+        spatial_scope=scope,
+        surface_heat_model=surface_ev,
+        live_atmospheric=live_ev,
+        climate_projection=climate_ev,
+        urban_context=urban_ev,
+        metro_admin_evidence=metro_admin_payload,
+        multi_hazard_context=metro_multi_hazard_payload,
         scientific_guardrails=guardrails,
         unavailable_sections=unavailable_sections,
     )
@@ -1514,6 +2050,10 @@ def build_advisor_evidence(
     """Aggregate compact, resolution-honest structured evidence for the AI Advisor."""
     if request.ward_uid or request.requested_aggregation == "ward":
         return _build_ward_structured_evidence(request)
+    if (
+        request.admin_unit_id and request.admin_level
+    ) or request.requested_aggregation == "admin_unit":
+        return _build_metro_admin_structured_evidence(request)
 
     scope = _resolve_spatial_scope(request)
     surface_ev, urban_ev = _gather_surface_heat_and_urban_context(scope)
@@ -1582,6 +2122,32 @@ def build_advisor_evidence(
     if urban_ev.availability == "unavailable":
         unavailable_sections.append("urban_context")
 
+    # Stage 13: Attach historical NASA VIIRS VNP21A2.002 day/night LST evidence for H3 cell
+    cell_viirs_payload: dict[str, Any] | None = None
+    if scope.resolved_h3_cell_id:
+        try:
+            from app.services.historical_heat_intelligence import get_historical_heat_grid_cell_detail
+
+            vc = get_historical_heat_grid_cell_detail(scope.resolved_h3_cell_id)
+            cell_viirs_payload = {
+                "product": "NASA VIIRS VNP21A2.002 (8-Day 1 km Day/Night LST&E, TES algorithm)",
+                "doi": vc.doi_url,
+                "temporal_window": vc.temporal_window,
+                "native_resolution_m": vc.native_resolution_m,
+                "viirs_pixel_id": vc.viirs_pixel_id,
+                "day_lst_median_c": vc.day_lst_median_c,
+                "night_lst_median_c": vc.night_lst_median_c,
+                "day_night_diff_c": vc.day_night_diff_c,
+                "day_anomaly_vs_metro_c": vc.day_anomaly_vs_metro_c,
+                "night_anomaly_vs_metro_c": vc.night_anomaly_vs_metro_c,
+                "day_valid_fraction": vc.day_valid_fraction,
+                "night_valid_fraction": vc.night_valid_fraction,
+                "persistent_day_and_night_warmth": vc.persistent_day_and_night_warmth,
+                "resolution_warning": vc.resolution_warning,
+            }
+        except Exception:
+            cell_viirs_payload = None
+
     return AdvisorStructuredEvidence(
         generated_at_utc=datetime.now(timezone.utc).isoformat(),
         spatial_scope=scope,
@@ -1589,5 +2155,6 @@ def build_advisor_evidence(
         live_atmospheric=live_ev,
         climate_projection=climate_ev,
         urban_context=urban_ev,
+        historical_viirs_heat=cell_viirs_payload,
         unavailable_sections=unavailable_sections,
     )

@@ -116,12 +116,17 @@ export default function WardAdaptationPrioritySection({
           ) : null}
         </div>
         {detail.baseline_rank !== null ? (
-          <span className="font-mono text-[11px] tabular-nums text-slate-300">
-            Rank #{detail.baseline_rank}/{detail.eligible_ward_count} GBA
-            {detail.corporation_rank !== null
-              ? ` · #${detail.corporation_rank}/${detail.corporation_eligible_wards} ${detail.corporation}`
-              : ""}
-          </span>
+          <div className="text-right">
+            <span className="block font-mono text-[11px] tabular-nums text-slate-300">
+              Rank #{detail.baseline_rank}/{detail.eligible_ward_count} GBA
+              {detail.corporation_rank !== null
+                ? ` · #${detail.corporation_rank}/${detail.corporation_eligible_wards} ${detail.corporation}`
+                : ""}
+            </span>
+            <span className="block font-mono text-[9px] text-slate-500">
+              #1 = highest priority · Category uses fixed score bands (≥70 / 55–70 / 40–55 / &lt;40)
+            </span>
+          </div>
         ) : null}
       </div>
 

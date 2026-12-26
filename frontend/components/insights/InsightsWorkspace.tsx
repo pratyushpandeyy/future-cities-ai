@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import ScenarioSelectors from "@/components/scenario/ScenarioSelectors";
+import HeatAttributeAnalysisSection from "@/components/insights/HeatAttributeAnalysisSection";
+import SpatialHeatIntelligenceSection from "@/components/insights/SpatialHeatIntelligenceSection";
 import { useScenario } from "@/lib/scenario/ScenarioContext";
 import {
   MONTH_OPTIONS,
@@ -162,10 +164,39 @@ export default function InsightsWorkspace() {
           prediction set and the packaged WorldClim v2.1 CMIP6 deployment asset. Surface
           heat anomalies (ΔLST) and regional climate projections are reported separately.
         </p>
+        <nav
+          aria-label="Insights sections"
+          className="mt-4 flex flex-wrap items-center gap-2 font-mono text-[11px]"
+        >
+          <a
+            href="#surface-lst"
+            className="rounded border border-slate-800 bg-[#0F1622] px-2.5 py-1 text-slate-300 transition hover:border-slate-600 hover:text-white"
+          >
+            1. Surface ΔLST
+          </a>
+          <a
+            href="#cmip6-pathways"
+            className="rounded border border-slate-800 bg-[#0F1622] px-2.5 py-1 text-slate-300 transition hover:border-slate-600 hover:text-white"
+          >
+            2. CMIP6 Pathways
+          </a>
+          <a
+            href="#heat-attribute-analysis"
+            className="rounded border border-sky-500/40 bg-sky-950/30 px-2.5 py-1 text-sky-200 transition hover:border-sky-400"
+          >
+            3. Heat-Attribute Analysis (Stage 15)
+          </a>
+          <a
+            href="#spatial-heat-intelligence"
+            className="rounded border border-violet-500/40 bg-violet-950/30 px-2.5 py-1 text-violet-200 transition hover:border-violet-400"
+          >
+            4. Spatial Heat Intelligence (Stage 16)
+          </a>
+        </nav>
       </header>
 
       {/* Section 1: Complete 4,702-cell Track B Surface Heat Distribution */}
-      <section className="mt-8">
+      <section id="surface-lst" className="mt-8 scroll-mt-16">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <p className="font-mono text-[11px] uppercase tracking-wider text-amber-300/80">
@@ -338,7 +369,7 @@ export default function InsightsWorkspace() {
       </section>
 
       {/* Section 2: CMIP6 4-SSP × 4-Period Regional Tmax Comparison */}
-      <section className="mt-12 border-t border-slate-800/80 pt-8">
+      <section id="cmip6-pathways" className="mt-12 scroll-mt-16 border-t border-slate-800/80 pt-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="font-mono text-[11px] uppercase tracking-wider text-emerald-300/80">
@@ -413,6 +444,16 @@ export default function InsightsWorkspace() {
           surface-temperature (LST) predictions.
         </p>
       </section>
+
+      {/* Stage 15: Descriptive Heat-Attribute Analysis */}
+      <div id="heat-attribute-analysis" className="scroll-mt-16">
+        <HeatAttributeAnalysisSection />
+      </div>
+
+      {/* Stage 16: Spatially Robust Urban Heat Analysis */}
+      <div id="spatial-heat-intelligence" className="scroll-mt-16">
+        <SpatialHeatIntelligenceSection />
+      </div>
     </main>
   );
 }

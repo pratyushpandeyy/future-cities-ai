@@ -1514,6 +1514,98 @@ def _deterministic_ward_grounded_analysis(
         conf_level = "low"
         conf_rationale = "Core ward-level vulnerability and Track B ΔLST metrics are unavailable."
 
+    if evidence.multi_hazard_context:
+        mh = evidence.multi_hazard_context
+        shared_cnt = mh.get("shared_gba_ward_count_on_node")
+        shared_txt = (
+            f" ({shared_cnt} of 369 GBA wards share this exact ~40 km CAMS grid node)"
+            if shared_cnt is not None
+            else ""
+        )
+        comp_shared = (
+            " Both compared wards fall inside the SAME coarse CAMS grid node, so regional AQ cannot separate them."
+            if mh.get("shared_cams_grid_with_comparison")
+            else ""
+        )
+        findings.append(
+            f"Integrated Heat & Air-Quality Context (Stage 12.8): {mh.get('combination_label')}. "
+            f"Regional air quality maps to CAMS node {mh.get('cams_grid_node_id')}{shared_txt}.{comp_shared} "
+            "No single combined numerical score is calculated because heat (CMIP6/Landsat) and CAMS air quality "
+            "differ in spatial resolution and reference period."
+        )
+        limitations.append(
+            "Heat and regional CAMS air-quality dimensions are contextual and non-contemporaneous; "
+            "no single combined multi-hazard numerical score is supported, and CAMS-derived Indian AQI is a "
+            "CPCB-method-derived AQI estimate (based on CAMS), not an official CPCB ground-station reading."
+        )
+
+    if evidence.historical_viirs_heat and not any("VIIRS VNP21A2" in f for f in findings):
+        vh = evidence.historical_viirs_heat
+        d_c = vh.get("day_lst_median_c")
+        n_c = vh.get("night_lst_median_c")
+        diff_c = vh.get("day_night_diff_c")
+        d_anom = vh.get("day_anomaly_vs_metro_c")
+        n_anom = vh.get("night_anomaly_vs_metro_c")
+        findings.append(
+            f"Historical Observed Day/Night Satellite LST (NASA VIIRS VNP21A2.002, 2021–2025, ~926.6 m native): "
+            f"Daytime median {d_c:.2f} °C ({d_anom:+.2f} °C vs. metro median), Nighttime median {n_c:.2f} °C "
+            f"({n_anom:+.2f} °C vs. metro median), Day–Night difference {diff_c:.2f} °C "
+            f"(valid fractions: day {round((vh.get('day_valid_fraction') or 0)*100)}%, night {round((vh.get('night_valid_fraction') or 0)*100)}%)."
+            if (d_c is not None and n_c is not None and diff_c is not None and d_anom is not None and n_anom is not None)
+            else "Historical NASA VIIRS VNP21A2.002 day/night LST observations are partially unavailable for this unit."
+        )
+        limitations.append(
+            "VIIRS VNP21A2.002 (~926.6 m native, ~1:30 PM / ~1:30 AM) measures historical radiative surface skin temperature, "
+            "NOT 2m air temperature, UTCI, or human thermal comfort; it is distinct from Landsat Track B (~100 m, ~10:30 AM "
+            "scene-relative ΔLST) and future CMIP6 climate projections (~4.5 km)."
+        )
+
+    if evidence.spatial_heat_analysis and not any("Moran's I" in f for f in findings):
+        sh = evidence.spatial_heat_analysis
+        mi = sh.get("gba_global_moran_i") or {}
+        d_mi = (mi.get("viirs_day_lst_median_c") or {}).get("morans_i")
+        n_mi = (mi.get("viirs_night_lst_median_c") or {}).get("morans_i")
+        wl = sh.get("ward_lisa_context") or {}
+        upu = sh.get("urban_vs_peri_urban_summary") or {}
+        lisa_note = ""
+        if wl:
+            lisa_note = (
+                f" This ward's local LISA classification is {wl.get('daytime_lisa_cluster', 'NS')} (daytime) "
+                f"and {wl.get('nighttime_lisa_cluster', 'NS')} (nighttime)."
+            )
+        if d_mi is not None and n_mi is not None:
+            findings.append(
+                f"Spatially Robust Heat Structure (Stage 16, Global Moran's I across 369 GBA wards): "
+                f"Both daytime (I={d_mi:+.2f}) and nighttime (I={n_mi:+.2f}) VIIRS LST are strongly spatially clustered "
+                f"(p=0.002, Queen contiguity).{lisa_note} Across the wider metro, outer cropland-dominated areas are "
+                f"warmer in daytime ({upu.get('outside_gba_day_median_c')} vs. {upu.get('inside_gba_day_median_c')} °C inside GBA) "
+                f"but cooler at night ({upu.get('outside_gba_night_median_c')} vs. {upu.get('inside_gba_night_median_c')} °C inside GBA), "
+                f"explaining why built-up associations are strongly positive at night but reverse when pooled with rural cropland in daytime."
+            )
+        limitations.append(
+            "Stage 16 Moran's I, LISA clusters, urban/peri-urban stratifications, and spatial block-bootstrap CIs "
+            "describe observational spatial associations only; they do not establish causal effects or predict °C cooling from interventions."
+        )
+
+    if evidence.adaptation_decision_intelligence and not any("Stage 17" in f for f in findings):
+        adi = evidence.adaptation_decision_intelligence
+        regime = adi.get("dominant_thermal_regime")
+        top_ivs = adi.get("top_matched_interventions") or []
+        top_names = ", ".join(
+            f"{iv.get('name')} (suitability={iv.get('suitability')}, confidence={iv.get('confidence')}, feasibility={iv.get('feasibility_proxy')})"
+            for iv in top_ivs[:3]
+        )
+        infra = adi.get("infrastructure_summary") or {}
+        findings.append(
+            f"Unified Adaptation Decision Synthesis (Stage 17): Thermal regime is '{regime}'. "
+            f"Ward contains {infra.get('parks_inside_ward', 0)} mapped parks and {infra.get('healthcare_inside_ward', 0)} healthcare facilities. "
+            f"Top rule-based screening hypotheses (not proven cooling effects): {top_names}."
+        )
+        limitations.append(
+            "Stage 17 keeps observations (VIIRS/WorldCover/OSM), projections (CMIP6), normative indices (Stage 7 API), "
+            "and rule-based screening hypotheses (Stage 12.7) separate; suitability scores do not predict °C cooling, cost, or site feasibility."
+        )
+
     return AdvisorGroundedAnalysis(
         direct_answer=" ".join(answer_parts),
         key_findings=findings,
@@ -1561,6 +1653,75 @@ def deterministic_grounded_analysis(
 
     findings: list[str] = []
     answer_parts: list[str] = []
+    stage8_adaptations: list[AdvisorAdaptationConsideration] = []
+    missing_info_out: list[str] = []
+    next_investigations_out: list[str] = []
+
+    if evidence.metro_admin_evidence:
+        ma = evidence.metro_admin_evidence
+        u = ma.get("unit") or {}
+        u_name = u.get("name") or "this administrative unit"
+        u_label = u.get("admin_level_label") or "Administrative Unit"
+        cov_pct = float(u.get("h3_coverage_fraction") or 0.0) * 100.0
+        n_cells = int(u.get("intersecting_h3_cell_count") or 0)
+        completeness = ma.get("overall_completeness") or "partial"
+        answer_parts.append(
+            f"Metropolitan administrative profile for {u_name} ({u_label}, "
+            f"{float(u.get('area_km2') or 0.0):.2f} km²; {n_cells} intersecting H3 r8 cells, "
+            f"{cov_pct:.1f}% H3 grid coverage, completeness: {completeness})."
+        )
+        if ma.get("underlying_resolution_warning"):
+            missing_info_out.append(str(ma["underlying_resolution_warning"]))
+        missing_info_out.append(
+            "Stage 7 Adaptation Priority Index (API) is defined only for the 369 official GBA municipal wards."
+        )
+        missing_info_out.append(
+            "Live CAMS air quality (~10–40 km gridded model) is not statically aggregated into administrative profiles."
+        )
+        comp_u = ma.get("comparison_unit")
+        if comp_u:
+            findings.append(
+                f"Same-level comparison against {comp_u.get('name')} ({u_label}, "
+                f"{float(comp_u.get('h3_coverage_fraction') or 0.0) * 100:.1f}% H3 coverage, "
+                f"completeness: {comp_u.get('overall_completeness')}): "
+                f"CMIP6 Tmax={comp_u.get('cmip6_tmax_c')} °C, Track B ΔLST={comp_u.get('predicted_delta_lst_c')} °C, "
+                f"Composite Vulnerability={comp_u.get('composite_vulnerability')}."
+            )
+        aq_intel = ma.get("air_quality_intelligence") or {}
+        if aq_intel:
+            stations_list = aq_intel.get("nearest_caaqms_stations") or []
+            st_note = (
+                f"Nearest CPCB/KSPCB CAAQMS ground station is {stations_list[0]['name']} "
+                f"({stations_list[0]['distance_km']} km away; live station status: {stations_list[0]['observation_status']})."
+                if stations_list
+                else "No nearby CAAQMS ground stations mapped."
+            )
+            findings.append(
+                f"Air-quality spatial support: {u_name} maps to coarse CAMS Global atmospheric-model node "
+                f"{aq_intel.get('cams_grid_node_id')} (~40 km native; NOT street-level or station-observed). {st_note} "
+                "PM10/PM2.5/NO2 concentrations alone do not prove road-dust or vehicle-emission causation."
+            )
+            if aq_intel.get("shared_cams_grid_with_comparison") is True:
+                missing_info_out.append(
+                    "Both compared administrative units share the SAME ~40 km CAMS atmospheric-model grid cell, "
+                    "so model estimates cannot distinguish local air-quality differences between them."
+                )
+        next_investigations_out.append(
+            f"Inspect individual H3 resolution-8 cells inside {u_name} on the Metropolitan Explore map to locate sub-jurisdiction hotspots."
+        )
+
+    if evidence.multi_hazard_context:
+        mh = evidence.multi_hazard_context
+        findings.append(
+            f"Contextual Heat + Air-Quality combination: {mh.get('combination_label')} "
+            f"(CAMS node {mh.get('cams_grid_node_id')}, ~40 km native; contextual only, non-contemporaneous; "
+            "no single combined multi-hazard numerical score is computed)."
+        )
+        if mh.get("shared_cams_grid_with_comparison") is True:
+            missing_info_out.append(
+                "Shared CAMS grid cell: both compared units share the exact same ~40 km CAMS atmospheric-model cell, "
+                "so air-quality differences between them cannot be resolved locally."
+            )
 
     if scope.spatial_aggregation_status == "unavailable":
         answer_parts.append(scope.spatial_aggregation_note)
@@ -1670,6 +1831,98 @@ def deterministic_grounded_analysis(
     else:
         conf_level = "low"
         conf_rationale = "Core Bengaluru H3 r8 evidence is unavailable for this request."
+
+    if evidence.multi_hazard_context:
+        mh = evidence.multi_hazard_context
+        shared_cnt = mh.get("shared_gba_ward_count_on_node")
+        shared_txt = (
+            f" ({shared_cnt} of 369 GBA wards share this exact ~40 km CAMS grid node)"
+            if shared_cnt is not None
+            else ""
+        )
+        comp_shared = (
+            " Both compared wards fall inside the SAME coarse CAMS grid node, so regional AQ cannot separate them."
+            if mh.get("shared_cams_grid_with_comparison")
+            else ""
+        )
+        findings.append(
+            f"Integrated Heat & Air-Quality Context (Stage 12.8): {mh.get('combination_label')}. "
+            f"Regional air quality maps to CAMS node {mh.get('cams_grid_node_id')}{shared_txt}.{comp_shared} "
+            "No single combined numerical score is calculated because heat (CMIP6/Landsat) and CAMS air quality "
+            "differ in spatial resolution and reference period."
+        )
+        limitations.append(
+            "Heat and regional CAMS air-quality dimensions are contextual and non-contemporaneous; "
+            "no single combined multi-hazard numerical score is supported, and CAMS-derived Indian AQI is a "
+            "CPCB-method-derived AQI estimate (based on CAMS), not an official CPCB ground-station reading."
+        )
+
+    if evidence.historical_viirs_heat and not any("VIIRS VNP21A2" in f for f in findings):
+        vh = evidence.historical_viirs_heat
+        d_c = vh.get("day_lst_median_c")
+        n_c = vh.get("night_lst_median_c")
+        diff_c = vh.get("day_night_diff_c")
+        d_anom = vh.get("day_anomaly_vs_metro_c")
+        n_anom = vh.get("night_anomaly_vs_metro_c")
+        findings.append(
+            f"Historical Observed Day/Night Satellite LST (NASA VIIRS VNP21A2.002, 2021–2025, ~926.6 m native): "
+            f"Daytime median {d_c:.2f} °C ({d_anom:+.2f} °C vs. metro median), Nighttime median {n_c:.2f} °C "
+            f"({n_anom:+.2f} °C vs. metro median), Day–Night difference {diff_c:.2f} °C "
+            f"(valid fractions: day {round((vh.get('day_valid_fraction') or 0)*100)}%, night {round((vh.get('night_valid_fraction') or 0)*100)}%)."
+            if (d_c is not None and n_c is not None and diff_c is not None and d_anom is not None and n_anom is not None)
+            else "Historical NASA VIIRS VNP21A2.002 day/night LST observations are partially unavailable for this unit."
+        )
+        limitations.append(
+            "VIIRS VNP21A2.002 (~926.6 m native, ~1:30 PM / ~1:30 AM) measures historical radiative surface skin temperature, "
+            "NOT 2m air temperature, UTCI, or human thermal comfort; it is distinct from Landsat Track B (~100 m, ~10:30 AM "
+            "scene-relative ΔLST) and future CMIP6 climate projections (~4.5 km)."
+        )
+
+    if evidence.spatial_heat_analysis and not any("Moran's I" in f for f in findings):
+        sh = evidence.spatial_heat_analysis
+        mi = sh.get("gba_global_moran_i") or {}
+        d_mi = (mi.get("viirs_day_lst_median_c") or {}).get("morans_i")
+        n_mi = (mi.get("viirs_night_lst_median_c") or {}).get("morans_i")
+        wl = sh.get("ward_lisa_context") or {}
+        upu = sh.get("urban_vs_peri_urban_summary") or {}
+        lisa_note = ""
+        if wl:
+            lisa_note = (
+                f" This ward's local LISA classification is {wl.get('daytime_lisa_cluster', 'NS')} (daytime) "
+                f"and {wl.get('nighttime_lisa_cluster', 'NS')} (nighttime)."
+            )
+        if d_mi is not None and n_mi is not None:
+            findings.append(
+                f"Spatially Robust Heat Structure (Stage 16, Global Moran's I across 369 GBA wards): "
+                f"Both daytime (I={d_mi:+.2f}) and nighttime (I={n_mi:+.2f}) VIIRS LST are strongly spatially clustered "
+                f"(p=0.002, Queen contiguity).{lisa_note} Across the wider metro, outer cropland-dominated areas are "
+                f"warmer in daytime ({upu.get('outside_gba_day_median_c')} vs. {upu.get('inside_gba_day_median_c')} °C inside GBA) "
+                f"but cooler at night ({upu.get('outside_gba_night_median_c')} vs. {upu.get('inside_gba_night_median_c')} °C inside GBA), "
+                f"explaining why built-up associations are strongly positive at night but reverse when pooled with rural cropland in daytime."
+            )
+        limitations.append(
+            "Stage 16 Moran's I, LISA clusters, urban/peri-urban stratifications, and spatial block-bootstrap CIs "
+            "describe observational spatial associations only; they do not establish causal effects or predict °C cooling from interventions."
+        )
+
+    if evidence.adaptation_decision_intelligence and not any("Stage 17" in f for f in findings):
+        adi = evidence.adaptation_decision_intelligence
+        regime = adi.get("dominant_thermal_regime")
+        top_ivs = adi.get("top_matched_interventions") or []
+        top_names = ", ".join(
+            f"{iv.get('name')} (suitability={iv.get('suitability')}, confidence={iv.get('confidence')}, feasibility={iv.get('feasibility_proxy')})"
+            for iv in top_ivs[:3]
+        )
+        infra = adi.get("infrastructure_summary") or {}
+        findings.append(
+            f"Unified Adaptation Decision Synthesis (Stage 17): Thermal regime is '{regime}'. "
+            f"Ward contains {infra.get('parks_inside_ward', 0)} mapped parks and {infra.get('healthcare_inside_ward', 0)} healthcare facilities. "
+            f"Top rule-based screening hypotheses (not proven cooling effects): {top_names}."
+        )
+        limitations.append(
+            "Stage 17 keeps observations (VIIRS/WorldCover/OSM), projections (CMIP6), normative indices (Stage 7 API), "
+            "and rule-based screening hypotheses (Stage 12.7) separate; suitability scores do not predict °C cooling, cost, or site feasibility."
+        )
 
     return AdvisorGroundedAnalysis(
         direct_answer=" ".join(answer_parts),
@@ -1792,6 +2045,98 @@ def synthesize_grounded_advisor_analysis(
         if isinstance(raw_next, list)
         else []
     ) or fallback.suggested_next_investigations
+
+    if evidence.multi_hazard_context and not any("Stage 12.8" in f for f in findings):
+        mh = evidence.multi_hazard_context
+        shared_cnt = mh.get("shared_gba_ward_count_on_node")
+        shared_txt = (
+            f" ({shared_cnt} of 369 GBA wards share this exact ~40 km CAMS grid node)"
+            if shared_cnt is not None
+            else ""
+        )
+        comp_shared = (
+            " Both compared wards fall inside the SAME coarse CAMS grid node, so regional AQ cannot separate them."
+            if mh.get("shared_cams_grid_with_comparison")
+            else ""
+        )
+        findings.append(
+            f"Integrated Heat & Air-Quality Context (Stage 12.8): {mh.get('combination_label')}. "
+            f"Regional air quality maps to CAMS node {mh.get('cams_grid_node_id')}{shared_txt}.{comp_shared} "
+            "No single combined numerical score is calculated because heat (CMIP6/Landsat) and CAMS air quality "
+            "differ in spatial resolution and reference period."
+        )
+        limitations.append(
+            "Heat and regional CAMS air-quality dimensions are contextual and non-contemporaneous; "
+            "no single combined multi-hazard numerical score is supported, and CAMS-derived Indian AQI is a "
+            "CPCB-method-derived AQI estimate (based on CAMS), not an official CPCB ground-station reading."
+        )
+
+    if evidence.historical_viirs_heat and not any("VIIRS VNP21A2" in f for f in findings):
+        vh = evidence.historical_viirs_heat
+        d_c = vh.get("day_lst_median_c")
+        n_c = vh.get("night_lst_median_c")
+        diff_c = vh.get("day_night_diff_c")
+        d_anom = vh.get("day_anomaly_vs_metro_c")
+        n_anom = vh.get("night_anomaly_vs_metro_c")
+        findings.append(
+            f"Historical Observed Day/Night Satellite LST (NASA VIIRS VNP21A2.002, 2021–2025, ~926.6 m native): "
+            f"Daytime median {d_c:.2f} °C ({d_anom:+.2f} °C vs. metro median), Nighttime median {n_c:.2f} °C "
+            f"({n_anom:+.2f} °C vs. metro median), Day–Night difference {diff_c:.2f} °C "
+            f"(valid fractions: day {round((vh.get('day_valid_fraction') or 0)*100)}%, night {round((vh.get('night_valid_fraction') or 0)*100)}%)."
+            if (d_c is not None and n_c is not None and diff_c is not None and d_anom is not None and n_anom is not None)
+            else "Historical NASA VIIRS VNP21A2.002 day/night LST observations are partially unavailable for this unit."
+        )
+        limitations.append(
+            "VIIRS VNP21A2.002 (~926.6 m native, ~1:30 PM / ~1:30 AM) measures historical radiative surface skin temperature, "
+            "NOT 2m air temperature, UTCI, or human thermal comfort; it is distinct from Landsat Track B (~100 m, ~10:30 AM "
+            "scene-relative ΔLST) and future CMIP6 climate projections (~4.5 km)."
+        )
+
+    if evidence.spatial_heat_analysis and not any("Moran's I" in f for f in findings):
+        sh = evidence.spatial_heat_analysis
+        mi = sh.get("gba_global_moran_i") or {}
+        d_mi = (mi.get("viirs_day_lst_median_c") or {}).get("morans_i")
+        n_mi = (mi.get("viirs_night_lst_median_c") or {}).get("morans_i")
+        wl = sh.get("ward_lisa_context") or {}
+        upu = sh.get("urban_vs_peri_urban_summary") or {}
+        lisa_note = ""
+        if wl:
+            lisa_note = (
+                f" This ward's local LISA classification is {wl.get('daytime_lisa_cluster', 'NS')} (daytime) "
+                f"and {wl.get('nighttime_lisa_cluster', 'NS')} (nighttime)."
+            )
+        if d_mi is not None and n_mi is not None:
+            findings.append(
+                f"Spatially Robust Heat Structure (Stage 16, Global Moran's I across 369 GBA wards): "
+                f"Both daytime (I={d_mi:+.2f}) and nighttime (I={n_mi:+.2f}) VIIRS LST are strongly spatially clustered "
+                f"(p=0.002, Queen contiguity).{lisa_note} Across the wider metro, outer cropland-dominated areas are "
+                f"warmer in daytime ({upu.get('outside_gba_day_median_c')} vs. {upu.get('inside_gba_day_median_c')} °C inside GBA) "
+                f"but cooler at night ({upu.get('outside_gba_night_median_c')} vs. {upu.get('inside_gba_night_median_c')} °C inside GBA), "
+                f"explaining why built-up associations are strongly positive at night but reverse when pooled with rural cropland in daytime."
+            )
+        limitations.append(
+            "Stage 16 Moran's I, LISA clusters, urban/peri-urban stratifications, and spatial block-bootstrap CIs "
+            "describe observational spatial associations only; they do not establish causal effects or predict °C cooling from interventions."
+        )
+
+    if evidence.adaptation_decision_intelligence and not any("Stage 17" in f for f in findings):
+        adi = evidence.adaptation_decision_intelligence
+        regime = adi.get("dominant_thermal_regime")
+        top_ivs = adi.get("top_matched_interventions") or []
+        top_names = ", ".join(
+            f"{iv.get('name')} (suitability={iv.get('suitability')}, confidence={iv.get('confidence')}, feasibility={iv.get('feasibility_proxy')})"
+            for iv in top_ivs[:3]
+        )
+        infra = adi.get("infrastructure_summary") or {}
+        findings.append(
+            f"Unified Adaptation Decision Synthesis (Stage 17): Thermal regime is '{regime}'. "
+            f"Ward contains {infra.get('parks_inside_ward', 0)} mapped parks and {infra.get('healthcare_inside_ward', 0)} healthcare facilities. "
+            f"Top rule-based screening hypotheses (not proven cooling effects): {top_names}."
+        )
+        limitations.append(
+            "Stage 17 keeps observations (VIIRS/WorldCover/OSM), projections (CMIP6), normative indices (Stage 7 API), "
+            "and rule-based screening hypotheses (Stage 12.7) separate; suitability scores do not predict °C cooling, cost, or site feasibility."
+        )
 
     return AdvisorGroundedAnalysis(
         direct_answer=direct_answer.strip(),
