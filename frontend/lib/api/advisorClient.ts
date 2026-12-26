@@ -13,6 +13,7 @@ import { fetchBackendJson, type ApiRequestOptions } from "./config";
 export type AdvisorRequestedAggregation =
   | "cell"
   | "ward"
+  | "admin_unit"
   | "neighbourhood"
   | "city_wide";
 
@@ -34,6 +35,9 @@ export interface AdvisorQueryRequest {
   h3_cell_id?: string | null;
   ward_uid?: string | null;
   comparison_ward_uid?: string | null;
+  admin_level?: "municipality" | "gram_panchayat" | "village" | "taluk" | null;
+  admin_unit_id?: string | null;
+  comparison_admin_unit_id?: string | null;
   neighbourhood?: string | null;
   latitude?: number | null;
   longitude?: number | null;

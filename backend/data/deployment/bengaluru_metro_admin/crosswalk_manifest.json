@@ -1,0 +1,64 @@
+{
+  "schema_version": "bengaluru_metro_admin_crosswalk_v1",
+  "generated_at_utc": "2026-12-26T08:21:43.582002+00:00",
+  "h3_resolution": 8,
+  "canonical_h3_cell_count": 4752,
+  "projection_crs_for_areas": "EPSG:32643",
+  "crosswalk_parquet": {
+    "filename": "bengaluru_metro_admin_r8_crosswalk_v1.parquet",
+    "size_bytes": 673170,
+    "sha256": "6d0aae8c3f4e190f9505e3ff80c437f1f143a713142966003625669ebac73b82",
+    "row_count": 24974,
+    "columns": [
+      "admin_level",
+      "admin_id",
+      "h3_cell_id",
+      "overlap_area_km2",
+      "unit_area_weight",
+      "cell_area_fraction",
+      "is_boundary_cell"
+    ]
+  },
+  "level_stats": {
+    "taluk": {
+      "total_units": 12,
+      "units_intersecting_h3_grid": 12,
+      "units_without_h3_overlap": 0,
+      "crosswalk_rows": 5389,
+      "multi_cell_units": 12,
+      "sub_h3_r8_units": 0,
+      "units_with_ge_95pct_h3_coverage": 3,
+      "units_with_partial_h3_coverage": 9
+    },
+    "municipality": {
+      "total_units": 13,
+      "units_intersecting_h3_grid": 13,
+      "units_without_h3_overlap": 0,
+      "crosswalk_rows": 309,
+      "multi_cell_units": 12,
+      "sub_h3_r8_units": 0,
+      "units_with_ge_95pct_h3_coverage": 7,
+      "units_with_partial_h3_coverage": 6
+    },
+    "gram_panchayat": {
+      "total_units": 191,
+      "units_intersecting_h3_grid": 191,
+      "units_without_h3_overlap": 0,
+      "crosswalk_rows": 6109,
+      "multi_cell_units": 191,
+      "sub_h3_r8_units": 2,
+      "units_with_ge_95pct_h3_coverage": 137,
+      "units_with_partial_h3_coverage": 54
+    },
+    "village": {
+      "total_units": 1600,
+      "units_intersecting_h3_grid": 1597,
+      "units_without_h3_overlap": 3,
+      "crosswalk_rows": 13167,
+      "multi_cell_units": 1574,
+      "sub_h3_r8_units": 209,
+      "units_with_ge_95pct_h3_coverage": 1456,
+      "units_with_partial_h3_coverage": 141
+    }
+  }
+}
