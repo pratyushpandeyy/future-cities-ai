@@ -1,0 +1,99 @@
+{
+  "schema_version": "bengaluru_metro_admin_v1",
+  "generated_at_utc": "2026-12-26T06:37:06.496279+00:00",
+  "analytical_study_extent": {
+    "source_file": "backend/data/boundaries/bangalore_urban.geojson",
+    "source_tag": "local_seed_geojson",
+    "description": "Custom 9-vertex analytical study polygon (bbox [77.24, 12.69, 77.91, 13.30], 3,597.44 km² polygon / 4,752 H3 r8 cells ≈ 3,502 km²). Spans parts of Bengaluru Urban, Bengaluru Rural, Ramanagara, Kolar, and a small southern fringe touching Tamil Nadu (Krishnagiri). Not an official statutory boundary.",
+    "polygon_area_km2": 3597.44,
+    "gba_municipal_area_km2": 716.84
+  },
+  "projection_crs_for_areas": "EPSG:32643",
+  "display_geojson_crs": "EPSG:4326",
+  "levels": {
+    "taluk": {
+      "available": true,
+      "filename": "bengaluru_metro_taluks_v1.geojson",
+      "size_bytes": 190020,
+      "sha256": "7f53a48a9f1766fc1ba50e15ffcd93191aa2ebdaad3b4a173b631cc74f69d08f",
+      "validation": {
+        "feature_count": 12,
+        "raw_invalid_geometries": 0,
+        "post_repair_invalid_geometries": 0,
+        "study_extent_covered_km2": 3545.09,
+        "study_extent_coverage_pct": 98.54,
+        "simplify_tolerance_deg": 0.0004
+      },
+      "provenance": {
+        "publisher": "Karnataka State Remote Sensing Applications Centre (KSRSAC) — KGIS",
+        "distributor": "DataMeet KGIS Mirror (github.com/datameet/kgis)",
+        "source_url": "https://kgis.ksrsac.in/kgis/downloads.aspx",
+        "mirror_url": "https://raw.githubusercontent.com/datameet/kgis/master/TalukMap_Karnataka/TalukMap_Karnataka.kmz",
+        "license_status": "Public Government of Karnataka KGIS download; attribution to KSRSAC/KGIS and DataMeet retained."
+      }
+    },
+    "municipality": {
+      "available": true,
+      "filename": "bengaluru_metro_municipalities_v1.geojson",
+      "size_bytes": 32163,
+      "sha256": "71d528b1799002ede801c008ddccab9357a61731436ecd4218272b3bd94c0a0a",
+      "validation": {
+        "feature_count": 13,
+        "raw_invalid_geometries": 0,
+        "post_repair_invalid_geometries": 0,
+        "study_extent_covered_km2": 137.73,
+        "study_extent_coverage_pct": 3.83,
+        "simplify_tolerance_deg": 0.00025
+      },
+      "provenance": {
+        "publisher": "Ministry of Housing and Urban Affairs (MoHUA) — Swachh Bharat Mission / LGD",
+        "distributor": "Indian Admin Boundaries Mirror (github.com/ramSeraph/indian_admin_boundaries)",
+        "source_url": "https://lgdirectory.gov.in/",
+        "mirror_url": "https://github.com/ramSeraph/indian_admin_boundaries/releases/download/urban/SBM_ULBs.parquet",
+        "license_status": "Public Government of India SBM/LGD urban boundary dataset; erstwhile BBMP excluded as superseded by 2025 GBA 369 wards."
+      }
+    },
+    "gram_panchayat": {
+      "available": true,
+      "filename": "bengaluru_metro_gram_panchayats_v1.geojson",
+      "size_bytes": 363919,
+      "sha256": "2b10ba053dc7578fa7bf69adac663dcc42939337e1e2cc95bef7457e4280e157",
+      "validation": {
+        "feature_count": 191,
+        "raw_invalid_geometries": 0,
+        "post_repair_invalid_geometries": 0,
+        "study_extent_covered_km2": 2607.4,
+        "study_extent_coverage_pct": 72.48,
+        "simplify_tolerance_deg": 0.0003
+      },
+      "provenance": {
+        "publisher": "Ministry of Panchayati Raj (MoPR) — Local Government Directory (LGD)",
+        "distributor": "Indian Admin Boundaries Mirror (github.com/ramSeraph/indian_admin_boundaries)",
+        "source_url": "https://lgdirectory.gov.in/",
+        "mirror_url": "https://github.com/ramSeraph/indian_admin_boundaries/releases/download/panchayats/LGD_panchayats.parquet",
+        "license_status": "Public Government of India LGD Gram Panchayat boundaries; covers rural panchayat jurisdictions outside urban municipal limits."
+      }
+    },
+    "village": {
+      "available": true,
+      "filename": "bengaluru_metro_villages_v1.geojson",
+      "size_bytes": 2436884,
+      "sha256": "a14ac32b56f5dee15ee5dc0a5c85e55e9406d1ee17de4f7de7efb4c2483ee4f7",
+      "validation": {
+        "feature_count": 1600,
+        "raw_invalid_geometries": 0,
+        "post_repair_invalid_geometries": 0,
+        "study_extent_covered_km2": 3545.09,
+        "study_extent_coverage_pct": 98.54,
+        "simplify_tolerance_deg": 0.00025
+      },
+      "provenance": {
+        "publisher": "Karnataka State Remote Sensing Applications Centre (KSRSAC) — KGIS",
+        "distributor": "DataMeet KGIS Mirror (github.com/datameet/kgis)",
+        "source_url": "https://kgis.ksrsac.in/kgis/downloads.aspx",
+        "mirror_url": "https://github.com/datameet/kgis/tree/master/village",
+        "license_status": "Public Government of Karnataka KGIS village boundaries (Bengaluru Urban, Bengaluru Rural, Ramanagara, Kolar, Chikkaballapura)."
+      }
+    }
+  }
+}

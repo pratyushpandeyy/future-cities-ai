@@ -10,6 +10,9 @@ export type WardChoroplethLayerKey =
   | "green_cooling_capacity"
   | "population_exposure"
   | "network_accessibility"
+  | "park_accessibility"
+  | "healthcare_accessibility"
+  | "street_connectivity"
   | "live_rain_nowcast"
   | "live_temperature_nowcast";
 
@@ -161,6 +164,9 @@ export interface UrbanWardGridScoreItem {
   vulnerability_coverage_fraction: number;
   vulnerability_completeness: WardCompletenessStatus;
   network_accessibility_score: number | null;
+  network_connectivity_score?: number | null;
+  nearest_park_walk_m?: number | null;
+  nearest_hospital_walk_m?: number | null;
   accessibility_coverage_fraction: number;
   accessibility_completeness: WardCompletenessStatus;
   cmip6_tmax_c: number | null;
@@ -205,6 +211,8 @@ export interface FetchUrbanWardScenarioParams {
 
 const WARD_BOUNDARIES_TTL_MS = 30 * 60 * 1000;
 const WARD_SCORES_TTL_MS = 5 * 60 * 1000;
+const WARD_BOUNDARIES_TIMEOUT_MS = 45_000;
+const WARD_SCENARIO_TIMEOUT_MS = 60_000;
 
 export async function fetchUrbanWardBoundaries(
   options: ApiRequestOptions = {},
@@ -214,6 +222,7 @@ export async function fetchUrbanWardBoundaries(
     { method: "GET" },
     {
       cacheTtlMs: WARD_BOUNDARIES_TTL_MS,
+      timeoutMs: WARD_BOUNDARIES_TIMEOUT_MS,
       ...options,
     },
   );
@@ -236,6 +245,7 @@ export async function fetchUrbanWardGridScores(
     { method: "GET" },
     {
       cacheTtlMs: WARD_SCORES_TTL_MS,
+      timeoutMs: WARD_SCENARIO_TIMEOUT_MS,
       ...options,
     },
   );
@@ -258,6 +268,7 @@ export async function fetchUrbanWardDetail(
     { method: "GET" },
     {
       cacheTtlMs: WARD_SCORES_TTL_MS,
+      timeoutMs: WARD_SCENARIO_TIMEOUT_MS,
       ...options,
     },
   );
@@ -285,6 +296,9 @@ const WARD_LAYER_LABELS: Record<WardChoroplethLayerKey, string> = {
   green_cooling_capacity: "Ward Green & Blue Cooling",
   population_exposure: "Ward Population Exposure",
   network_accessibility: "Ward Street & Amenity Access",
+  park_accessibility: "Ward Park Accessibility",
+  healthcare_accessibility: "Ward Healthcare Accessibility",
+  street_connectivity: "Ward Street Connectivity",
   live_rain_nowcast: "Live Rain",
   live_temperature_nowcast: "Live Temp",
 };
@@ -382,6 +396,34 @@ export function buildWardChoroplethGeoJson(
           unavailable = false;
           partial = rec.accessibility_completeness === "partial";
           hoverValue = `${rec.network_accessibility_score.toFixed(1)} / 100${partial ? " (partial)" : ""}`;
+        }
+      } else if (activeLayer === "street_connectivity") {
+        const conn = rec.network_connectivity_score ?? null;
+        if (conn !== null && Number.isFinite(conn)) {
+          score = conn;
+          unavailable = false;
+          partial = rec.accessibility_completeness === "partial";
+          hoverValue = `${conn.toFixed(1)} / 100${partial ? " (partial)" : ""}`;
+        }
+      } else if (activeLayer === "park_accessibility") {
+        const parkM = rec.nearest_park_walk_m ?? null;
+        if (parkM !== null && Number.isFinite(parkM)) {
+          const clamped = Math.max(0, Math.min(2000, parkM));
+          score = Math.round((1 - clamped / 2000) * 10000) / 100;
+          unavailable = false;
+          partial = rec.accessibility_completeness === "partial";
+          const distLabel = parkM >= 1000 ? `${(parkM / 1000).toFixed(2)} km` : `${Math.round(parkM)} m`;
+          hoverValue = `${distLabel} walk · ${score.toFixed(0)}/100${partial ? " (partial)" : ""}`;
+        }
+      } else if (activeLayer === "healthcare_accessibility") {
+        const hospM = rec.nearest_hospital_walk_m ?? null;
+        if (hospM !== null && Number.isFinite(hospM)) {
+          const clamped = Math.max(0, Math.min(5000, hospM));
+          score = Math.round((1 - clamped / 5000) * 10000) / 100;
+          unavailable = false;
+          partial = rec.accessibility_completeness === "partial";
+          const distLabel = hospM >= 1000 ? `${(hospM / 1000).toFixed(2)} km` : `${Math.round(hospM)} m`;
+          hoverValue = `${distLabel} walk · ${score.toFixed(0)}/100${partial ? " (partial)" : ""}`;
         }
       }
     }

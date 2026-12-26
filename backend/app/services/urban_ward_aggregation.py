@@ -28,17 +28,31 @@ import math
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, Literal, Sequence
 
 import pandas as pd
 from pydantic import BaseModel, Field
 
-from app.services.climate_data.ssp_resolution import UnsupportedScenarioError
+from app.services.climate_data.bengaluru_climate_store import (
+    ENSEMBLE_MODEL_ALIASES,
+    get_bengaluru_climate_store,
+)
+from app.services.climate_data.loaders.worldclim_locator import period_for_year
+from app.services.climate_data.ssp_resolution import (
+    UnsupportedScenarioError,
+    resolve_ssp_scenario,
+)
+from app.services.single_flight import SingleFlightCache
 from app.services.urban_accessibility_store import (
     AccessibilityAssetIntegrityError,
     get_urban_accessibility_grid_scores,
 )
-from app.services.urban_climate import get_urban_climate
+from app.services.urban_climate import (
+    WORLDCLIM_NATIVE_RESOLUTION,
+    get_urban_climate,
+    month_for_season,
+)
 from app.services.urban_grid import get_urban_grid
 from app.services.urban_lst_serving import (
     DeploymentAssetIntegrityError,
@@ -294,6 +308,9 @@ class UrbanWardGridScoreItem(BaseModel):
     vulnerability_coverage_fraction: float
     vulnerability_completeness: CompletenessStatus
     network_accessibility_score: float | None = None
+    network_connectivity_score: float | None = None
+    nearest_park_walk_m: float | None = None
+    nearest_hospital_walk_m: float | None = None
     accessibility_coverage_fraction: float
     accessibility_completeness: CompletenessStatus
     cmip6_tmax_c: float | None = None
@@ -819,13 +836,23 @@ def get_bengaluru_gba_ward_store() -> BengaluruGbaWardStore:
     return _STORE_SINGLETON
 
 
+_STATIC_H3_CACHE: SingleFlightCache[str, dict[str, Any]] = SingleFlightCache(maxsize=1)
+_SCENARIO_H3_CACHE: SingleFlightCache[tuple[int, str, str, int | None], dict[str, Any]] = (
+    SingleFlightCache(maxsize=32)
+)
+_WARD_GRID_SCORES_CACHE: SingleFlightCache[
+    tuple[int, str, str, int | None, str | None], UrbanWardGridScoresResponse
+] = SingleFlightCache(maxsize=64)
+
+
 def reset_bengaluru_gba_ward_store_cache() -> None:
     """Clear singleton and scenario caches (primarily for isolated tests)."""
     global _STORE_SINGLETON
     with _STORE_LOCK:
         _STORE_SINGLETON = None
-    _cached_static_h3_maps.cache_clear()
-    _cached_scenario_h3_maps.cache_clear()
+    _STATIC_H3_CACHE.clear()
+    _SCENARIO_H3_CACHE.clear()
+    _WARD_GRID_SCORES_CACHE.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -833,9 +860,12 @@ def reset_bengaluru_gba_ward_store_cache() -> None:
 # ---------------------------------------------------------------------------
 
 
-@lru_cache(maxsize=1)
 def _cached_static_h3_maps() -> dict[str, Any]:
     """Load static H3 r8 maps (Track B LST, land cover, WorldPop density, accessibility) once."""
+    return _STATIC_H3_CACHE.get_or_compute("static_h3_r8", _compute_static_h3_maps)
+
+
+def _compute_static_h3_maps() -> dict[str, Any]:
     lst_service = get_urban_lst_service()
     lst_resp = lst_service.get_predictions(
         location="bengaluru",
@@ -904,7 +934,6 @@ def _cached_static_h3_maps() -> dict[str, Any]:
     }
 
 
-@lru_cache(maxsize=32)
 def _cached_scenario_h3_maps(
     year: int,
     scenario: str,
@@ -912,16 +941,93 @@ def _cached_scenario_h3_maps(
     month: int | None,
 ) -> dict[str, Any]:
     """Load scenario-dependent H3 r8 maps (CMIP6 + full-grid vulnerability scores)."""
-    model_param = model_key or None
-    climate_resp = get_urban_climate(
-        location="bengaluru",
-        year=year,
-        scenario=scenario,
-        model=model_param,
-        month=month,
-        resolution=8,
-        limit=5000,
+    return _SCENARIO_H3_CACHE.get_or_compute(
+        (year, scenario, model_key, month),
+        lambda: _compute_scenario_h3_maps(year, scenario, model_key, month),
     )
+
+
+def _compute_scenario_h3_maps(
+    year: int,
+    scenario: str,
+    model_key: str,
+    month: int | None,
+) -> dict[str, Any]:
+    model_param = model_key or None
+    ssp = resolve_ssp_scenario(requested_scenario=scenario)
+    period = period_for_year(year)
+    resolved_month = month if month is not None else month_for_season("spring")
+
+    store = get_bengaluru_gba_ward_store()
+    climate_store = get_bengaluru_climate_store()
+    grid = get_urban_grid("bengaluru", 8)
+    gba_ids = store.gba_h3_ids
+    gba_points = [
+        (c.h3_cell_id, c.centroid_latitude, c.centroid_longitude)
+        for c in grid.cells
+        if c.h3_cell_id in gba_ids
+    ]
+
+    normalized_model = (model_param or "").strip()
+    is_ensemble = normalized_model.lower() in ENSEMBLE_MODEL_ALIASES
+    raw_by_var = climate_store.query_cells(
+        cells=gba_points,
+        scenario=ssp.scenario,
+        period=period,
+        month=resolved_month,
+        model=None if is_ensemble else normalized_model,
+    )
+    tmax_samples = raw_by_var.get("tmax", {})
+    tmin_samples = raw_by_var.get("tmin", {})
+    prec_samples = raw_by_var.get("prec", {})
+
+    def _mk_fv(sample: Any) -> Any:
+        if sample is None or sample.value is None:
+            return SimpleNamespace(
+                value=None,
+                ensemble_min=None,
+                ensemble_max=None,
+                unavailable=True,
+            )
+        return SimpleNamespace(
+            value=round(sample.value, 3),
+            ensemble_min=(
+                round(sample.ensemble_min, 3)
+                if sample.ensemble_min is not None
+                else None
+            ),
+            ensemble_max=(
+                round(sample.ensemble_max, 3)
+                if sample.ensemble_max is not None
+                else None
+            ),
+            unavailable=False,
+        )
+
+    climate_by_h3: dict[str, Any] = {}
+    for cid, _lat, _lon in gba_points:
+        climate_by_h3[cid] = SimpleNamespace(
+            h3_cell_id=cid,
+            future_tmax_c=_mk_fv(tmax_samples.get(cid)),
+            future_tmin_c=_mk_fv(tmin_samples.get(cid)),
+            future_precipitation_mm=_mk_fv(prec_samples.get(cid)),
+        )
+
+    effective_model = (
+        "ensemble_median"
+        if is_ensemble
+        else (normalized_model or "ensemble_median")
+    )
+    climate_meta = SimpleNamespace(
+        scenario=ssp.scenario,
+        resolved_ssp=ssp.scenario,
+        ssp_label=ssp.label,
+        model=effective_model,
+        resolved_climate_period=period,
+        month=resolved_month,
+        climate_native_resolution=WORLDCLIM_NATIVE_RESOLUTION,
+    )
+
     vuln_resp = get_urban_vulnerability_grid_scores(
         location="bengaluru",
         year=year,
@@ -932,7 +1038,6 @@ def _cached_scenario_h3_maps(
         limit=5000,
     )
 
-    climate_by_h3 = {cf.h3_cell_id: cf for cf in climate_resp.cell_features}
     comp_by_h3: dict[str, float | None] = {}
     haz_by_h3: dict[str, float | None] = {}
     sens_by_h3: dict[str, float | None] = {}
@@ -948,7 +1053,7 @@ def _cached_scenario_h3_maps(
         pop_exp_by_h3[cid] = vc.population_exposure_score
 
     return {
-        "climate_resp": climate_resp,
+        "climate_resp": climate_meta,
         "climate_by_h3": climate_by_h3,
         "comp_by_h3": comp_by_h3,
         "haz_by_h3": haz_by_h3,
@@ -1334,13 +1439,42 @@ def get_urban_ward_grid_scores(
     corporation: str | None = None,
 ) -> UrbanWardGridScoresResponse:
     started = time.perf_counter()
+    norm_year = int(year)
+    norm_scen = (scenario or "ssp245").strip()
+    norm_model = (model or "").strip()
+    corp_filter = corporation.strip().lower() if corporation else None
+
+    cache_key = (norm_year, norm_scen, norm_model, month, corp_filter)
+    cached = _WARD_GRID_SCORES_CACHE.get_or_compute(
+        cache_key,
+        lambda: _compute_urban_ward_grid_scores(
+            year=norm_year,
+            scenario=norm_scen,
+            model_key=norm_model,
+            model=model,
+            month=month,
+            corp_filter=corp_filter,
+        ),
+    )
+    return cached.model_copy(
+        update={"generation_time_ms": round((time.perf_counter() - started) * 1000, 2)}
+    )
+
+
+def _compute_urban_ward_grid_scores(
+    *,
+    year: int,
+    scenario: str,
+    model_key: str,
+    model: str | None,
+    month: int | None,
+    corp_filter: str | None,
+) -> UrbanWardGridScoresResponse:
+    started = time.perf_counter()
     store = get_bengaluru_gba_ward_store()
     static_maps = _cached_static_h3_maps()
-    scenario_maps = _cached_scenario_h3_maps(
-        int(year), (scenario or "ssp245").strip(), (model or "").strip(), month
-    )
+    scenario_maps = _cached_scenario_h3_maps(year, scenario, model_key, month)
     climate_resp = scenario_maps["climate_resp"]
-    corp_filter = corporation.strip().lower() if corporation else None
 
     items: list[UrbanWardGridScoreItem] = []
     small_count = 0
@@ -1446,6 +1580,9 @@ def get_urban_ward_grid_scores(
                 vulnerability_coverage_fraction=comp_agg.valid_area_coverage_fraction,
                 vulnerability_completeness=comp_agg.completeness_status,
                 network_accessibility_score=acc.network_accessibility_score.value,
+                network_connectivity_score=acc.network_connectivity_score.value,
+                nearest_park_walk_m=acc.nearest_park_walk_m.value,
+                nearest_hospital_walk_m=acc.nearest_hospital_walk_m.value,
                 accessibility_coverage_fraction=(
                     acc.network_accessibility_score.valid_area_coverage_fraction
                 ),

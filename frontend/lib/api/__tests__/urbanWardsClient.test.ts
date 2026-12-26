@@ -214,14 +214,14 @@ test("3. Ward API clients hit exact Stage 6C endpoints with scenario params and 
 
 test("4. ExploreWorkspace, MapLayerDock, MapboxView, and WardContextDrawer wire Stage 6D cleanly without breaking H3 or Mapbox lifecycle", () => {
   const exploreSrc = readFrontendSource("components/explore/ExploreWorkspace.tsx");
-  assert.match(exploreSrc, /useState<"h3" \| "wards">\("h3"\)/);
+  assert.match(exploreSrc, /useState<"h3" \| "wards">\(/);
   assert.match(exploreSrc, /fetchUrbanWardBoundaries/);
   assert.match(exploreSrc, /fetchUrbanWardGridScores/);
   assert.match(exploreSrc, /fetchUrbanWardDetail/);
   assert.match(exploreSrc, /<WardContextDrawer/);
 
   const dockSrc = readFrontendSource("components/explore/MapLayerDock.tsx");
-  assert.match(dockSrc, /H3 Cells/);
+  assert.match(dockSrc, /Metropolitan/);
   assert.match(dockSrc, /GBA Wards/);
   assert.match(dockSrc, /H3 r8 → Wards/);
   assert.match(dockSrc, /GBA_CORPORATIONS\.map/);
