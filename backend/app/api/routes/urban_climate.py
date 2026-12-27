@@ -4,7 +4,7 @@ from app.models.schemas import UrbanClimateResponse
 from app.services.climate_data.bengaluru_climate_store import (
     ClimateDeploymentAssetIntegrityError,
 )
-from app.services.urban_climate import get_urban_climate
+from app.services.urban_climate import UnknownH3CellError, get_urban_climate
 
 
 router = APIRouter(prefix="/api", tags=["urban-climate"])
@@ -26,6 +26,8 @@ def urban_climate(
     resolution: int | None = Query(default=None, ge=6, le=10),
     h3_resolution: int | None = Query(default=None, ge=6, le=10),
     limit: int | None = Query(default=None, ge=1, le=5000),
+    h3_index: str | None = Query(default=None, min_length=5, max_length=32),
+    compact: bool = Query(default=False),
 ) -> UrbanClimateResponse:
     requested_resolution = h3_resolution if h3_resolution is not None else resolution
     try:
@@ -39,7 +41,11 @@ def urban_climate(
             month=month,
             resolution=requested_resolution,
             limit=limit,
+            h3_index=h3_index,
+            compact=compact,
         )
+    except UnknownH3CellError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ClimateDeploymentAssetIntegrityError as exc:
         raise HTTPException(
             status_code=503,

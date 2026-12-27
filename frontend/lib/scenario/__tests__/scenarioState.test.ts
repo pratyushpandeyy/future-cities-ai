@@ -240,7 +240,9 @@ test("9. Explore skips legacy getUrbanVulnerability at r8, deduplicates accessib
     /fetchUrbanAccessibilityGridScores\([\s\S]*?\},\s*(\[[^\]]*\])\);/,
   );
   assert.ok(accessEffectMatch);
-  assert.equal(accessEffectMatch[1].trim(), "[h3Resolution, accessibilityRetryToken]");
+  assert.match(accessEffectMatch[1], /needsAccessibilityData/);
+  assert.match(accessEffectMatch[1], /h3Resolution/);
+  assert.match(accessEffectMatch[1], /accessibilityRetryToken/);
   assert.doesNotMatch(accessEffectMatch[1], /scenario/);
 
   // Explicit error and manual retry states for all four full-grid pipelines
@@ -283,12 +285,12 @@ test("11. NeighbourhoodDossier achieves full data parity with Explore and reflec
     "components/neighbourhood/NeighbourhoodDossier.tsx",
   );
 
-  // Reuses full-grid vulnerability, accessibility, and 4-SSP limit=5000 clients
+  // Reuses vulnerability, accessibility, and 4-SSP clients filtered by exact single-cell h3Index (Stage 19.1)
   assert.match(dossierSrc, /fetchUrbanVulnerabilityGridScores\(/);
   assert.match(dossierSrc, /fetchUrbanAccessibilityGridScores\(/);
   assert.match(dossierSrc, /indexVulnerabilityGridScoresByH3/);
   assert.match(dossierSrc, /indexAccessibilityGridScoresByH3/);
-  assert.match(dossierSrc, /limit:\s*5000/);
+  assert.match(dossierSrc, /h3Index:\s*activeCellId/);
 
   // Exposes all 5 vulnerability indices + accessibility fields & partial score disclosure
   assert.match(dossierSrc, /Composite Thermal Vulnerability/);
@@ -307,7 +309,7 @@ test("11. NeighbourhoodDossier achieves full data parity with Explore and reflec
   assert.match(dossierSrc, /formatUtcTimestamp/);
 });
 
-test("12. MapboxView differentiates all 7 layer colour ramps and MapLayerDock groups layers into 3 categories", () => {
+test("12. MapboxView differentiates all layer colour ramps and MapLayerDock uses the 5-group GIS layer taxonomy", () => {
   const mapSrc = readFrontendSource("components/MapboxView.tsx");
   assert.match(mapSrc, /activeLayer === "predicted_lst_anomaly"/);
   assert.match(mapSrc, /activeLayer === "heat_hazard"/);
@@ -319,9 +321,13 @@ test("12. MapboxView differentiates all 7 layer colour ramps and MapLayerDock gr
   assert.match(mapSrc, /rgba\(51,65,85,0\.24\)/);
 
   const dockSrc = readFrontendSource("components/explore/MapLayerDock.tsx");
-  assert.match(dockSrc, /title:\s*"Surface & Climate"/);
-  assert.match(dockSrc, /title:\s*"Urban Vulnerability"/);
-  assert.match(dockSrc, /title:\s*"Infrastructure & Access"/);
+  assert.match(dockSrc, /GIS_LAYER_GROUPS/);
+  const regSrc = readFrontendSource("components/map/mapLayerRegistry.ts");
+  assert.match(regSrc, /title:\s*"Climate"/);
+  assert.match(regSrc, /title:\s*"Vulnerability"/);
+  assert.match(regSrc, /title:\s*"Urban Morphology"/);
+  assert.match(regSrc, /title:\s*"Accessibility"/);
+  assert.match(regSrc, /title:\s*"Administrative"/);
 });
 
 test("13. MapboxView implements lightweight feature-state H3 hover inspection without React re-renders", () => {

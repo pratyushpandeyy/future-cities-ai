@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, MapPin } from "lucide-react";
 import ClimateAdvisorPanel, {
@@ -105,8 +105,14 @@ function CellNeighbourhoodDossier() {
     useState<UrbanAccessibilityGridScoresResponse | null>(null);
   const [accessibilityLoading, setAccessibilityLoading] = useState(false);
 
+  // Track auto-resolved cell ID to prevent duplicate /api/environment/current calls
+  const resolvedCellFromNameRef = useRef<string | null>(null);
+
   // Resolve live environment first (handles both exact h3_index and neighbourhood name)
   useEffect(() => {
+    if (activeCellId && resolvedCellFromNameRef.current === activeCellId) {
+      return;
+    }
     let cancelled = false;
     setLiveEnvLoading(true);
     setLiveEnvError(null);
@@ -120,6 +126,7 @@ function CellNeighbourhoodDossier() {
         if (!cancelled) {
           setLiveEnv(resp);
           if (!activeCellId && resp.spatial.h3_index) {
+            resolvedCellFromNameRef.current = resp.spatial.h3_index;
             setActiveCellId(resp.spatial.h3_index);
           }
         }
@@ -179,8 +186,9 @@ function CellNeighbourhoodDossier() {
     };
   }, [activeCellId]);
 
-  // Fetch all 4 CMIP6 SSP pathways for selected period, month & model (full-grid limit=5000 for exact cell join)
+  // Fetch all 4 CMIP6 SSP pathways for this single resolved H3 cell (exact h3_index filter)
   useEffect(() => {
+    if (!activeCellId) return;
     let cancelled = false;
     setClimateLoading(true);
     const modelParam = resolveClimateModelParam(scenario.model);
@@ -193,7 +201,7 @@ function CellNeighbourhoodDossier() {
           model: modelParam,
           month: scenario.month,
           h3Resolution: 8,
-          limit: 5000,
+          h3Index: activeCellId,
         })
           .then((r) => [opt.value, r] as const)
           .catch(() => [opt.value, null] as const),
@@ -211,10 +219,11 @@ function CellNeighbourhoodDossier() {
     return () => {
       cancelled = true;
     };
-  }, [scenario.year, scenario.month, scenario.model]);
+  }, [activeCellId, scenario.year, scenario.month, scenario.model]);
 
-  // Fetch full-grid vulnerability scores for active scenario (reuses shared cache with Explore)
+  // Fetch single-cell vulnerability score for active scenario (exact h3_index filter)
   useEffect(() => {
+    if (!activeCellId) return;
     let cancelled = false;
     setVulnLoading(true);
     fetchUrbanVulnerabilityGridScores({
@@ -225,7 +234,7 @@ function CellNeighbourhoodDossier() {
       month: scenario.month,
       season: monthToSeason(scenario.month),
       h3Resolution: 8,
-      limit: 5000,
+      h3Index: activeCellId,
     })
       .then((resp) => {
         if (!cancelled) {
@@ -242,16 +251,17 @@ function CellNeighbourhoodDossier() {
     return () => {
       cancelled = true;
     };
-  }, [scenario]);
+  }, [activeCellId, scenario]);
 
-  // Fetch precomputed walking-network accessibility once (static 2026 OSM snapshot, decoupled from scenario)
+  // Fetch single-cell precomputed walking-network accessibility (exact h3_index filter)
   useEffect(() => {
+    if (!activeCellId) return;
     let cancelled = false;
     setAccessibilityLoading(true);
     fetchUrbanAccessibilityGridScores({
       location: "bengaluru",
       h3Resolution: 8,
-      limit: 5000,
+      h3Index: activeCellId,
     })
       .then((resp) => {
         if (!cancelled) {
@@ -268,7 +278,7 @@ function CellNeighbourhoodDossier() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeCellId]);
 
   const vulnGridCell = useMemo(() => {
     if (!activeCellId || !vulnGridScores) return null;

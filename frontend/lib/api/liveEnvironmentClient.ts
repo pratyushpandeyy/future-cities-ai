@@ -49,6 +49,8 @@ export interface FetchUrbanClimateParams {
   month?: number;
   h3Resolution?: number;
   limit?: number;
+  h3Index?: string;
+  compact?: boolean;
 }
 
 export async function fetchCurrentEnvironment(
@@ -105,6 +107,81 @@ export async function fetchBengaluruCellsLiveEnvironment(
   );
 }
 
+function hydrateCompactClimateResponse(resp: UrbanClimateResponse): UrbanClimateResponse {
+  if (!resp.compact || !resp.compact_cells || resp.cell_features.length > 0) {
+    return resp;
+  }
+  const prov = resp.metric_provenance ?? {};
+  const makeFeature = (
+    cellId: string,
+    key: string,
+    val: number | null | undefined,
+    unavailSet: Set<string>,
+    ensMin?: number | null,
+    ensMax?: number | null,
+  ) => {
+    const base = (prov[key] ?? {}) as Record<string, unknown>;
+    const unavailable = unavailSet.has(key) || val === null || val === undefined;
+    return {
+      provider: String(base.provider ?? "worldclim"),
+      dataset: (base.dataset as string | null) ?? null,
+      variable: String(base.variable ?? key),
+      unit: (base.unit as string | null) ?? null,
+      scenario: (base.scenario as string | null) ?? resp.resolved_ssp ?? null,
+      model: (base.model as string | null) ?? resp.model ?? null,
+      requested_year: Number(base.requested_year ?? resp.year ?? 2050),
+      resolved_climate_period:
+        (base.resolved_climate_period as string | null) ?? resp.resolved_climate_period ?? null,
+      climatological_period:
+        (base.climatological_period as string | null) ?? resp.resolved_climate_period ?? null,
+      month: (base.month as number | null) ?? resp.month ?? null,
+      native_spatial_resolution:
+        (base.native_spatial_resolution as string | null) ??
+        resp.climate_native_resolution ??
+        null,
+      h3_resolution: Number(base.h3_resolution ?? resp.h3_resolution ?? 8),
+      grid_cell_id: cellId,
+      source_path: (base.source_path as string | null) ?? null,
+      retrieval_mode: String(base.retrieval_mode ?? "deployment_asset"),
+      sampling_method: String(base.sampling_method ?? resp.climate_sampling_method ?? "h3_centroid"),
+      confidence: String(base.confidence ?? "medium"),
+      fallback: Boolean(base.fallback ?? false),
+      method: (base.method as string | null) ?? null,
+      is_ensemble: Boolean(base.is_ensemble ?? false),
+      gcm_count: (base.gcm_count as number | null) ?? null,
+      models_used: (base.models_used as string[] | undefined) ?? [],
+      ensemble_label: (base.ensemble_label as string | null) ?? null,
+      value: unavailable ? null : val,
+      unavailable,
+      ...(ensMin !== undefined ? { ensemble_min: ensMin } : {}),
+      ...(ensMax !== undefined ? { ensemble_max: ensMax } : {}),
+      ...(Boolean(base.is_ensemble) && !unavailable ? { ensemble_median: val } : {}),
+    };
+  };
+
+  const hydrated: UrbanClimateCellFeatures[] = resp.compact_cells.map((c) => {
+    const unavail = new Set(c.unavailable_metrics ?? []);
+    return {
+      h3_cell_id: c.h3_cell_id,
+      centroid_latitude: c.centroid_latitude,
+      centroid_longitude: c.centroid_longitude,
+      future_tmax_c: makeFeature(c.h3_cell_id, "future_tmax_c", c.future_tmax_c, unavail, c.tmax_ensemble_min, c.tmax_ensemble_max),
+      future_tmin_c: makeFeature(c.h3_cell_id, "future_tmin_c", c.future_tmin_c, unavail, c.tmin_ensemble_min, c.tmin_ensemble_max),
+      future_precipitation_mm: makeFeature(c.h3_cell_id, "future_precipitation_mm", c.future_precipitation_mm, unavail, c.prec_ensemble_min, c.prec_ensemble_max),
+      daytime_heat_exposure: makeFeature(c.h3_cell_id, "daytime_heat_exposure", c.daytime_heat_exposure, unavail),
+      nighttime_heat_exposure: makeFeature(c.h3_cell_id, "nighttime_heat_exposure", c.nighttime_heat_exposure, unavail),
+      thermal_range: makeFeature(c.h3_cell_id, "thermal_range", c.thermal_range, unavail),
+      precipitation_exposure: makeFeature(c.h3_cell_id, "precipitation_exposure", c.precipitation_exposure, unavail),
+      precipitation_change_pct: makeFeature(c.h3_cell_id, "precipitation_change_pct", c.precipitation_change_pct, unavail),
+    };
+  });
+
+  return {
+    ...resp,
+    cell_features: hydrated,
+  };
+}
+
 export async function fetchUrbanClimateDeployment(
   params: FetchUrbanClimateParams,
   options: ApiRequestOptions = {},
@@ -130,11 +207,21 @@ export async function fetchUrbanClimateDeployment(
   if (params.h3Resolution !== undefined) {
     query.set("h3_resolution", String(params.h3Resolution));
   }
-  if (params.limit !== undefined) {
+  if (params.h3Index) {
+    query.set("h3_index", params.h3Index);
+  } else if (params.limit !== undefined) {
     query.set("limit", String(params.limit));
   }
+  // Automatically use compact wire format for bulk multi-cell requests unless explicitly disabled
+  const useCompact =
+    params.compact !== undefined
+      ? params.compact
+      : !params.h3Index && (params.limit === undefined || params.limit > 1);
+  if (useCompact) {
+    query.set("compact", "true");
+  }
 
-  return fetchBackendJson<UrbanClimateResponse>(
+  const raw = await fetchBackendJson<UrbanClimateResponse>(
     `/api/urban-climate?${query.toString()}`,
     { method: "GET" },
     {
@@ -142,6 +229,7 @@ export async function fetchUrbanClimateDeployment(
       ...options,
     },
   );
+  return hydrateCompactClimateResponse(raw);
 }
 
 const TMAX_NORM_MIN_C = 24.0;
@@ -313,6 +401,7 @@ export interface FetchUrbanVulnerabilityGridScoresParams {
   season?: string;
   h3Resolution?: number;
   limit?: number;
+  h3Index?: string;
 }
 
 export async function fetchUrbanVulnerabilityGridScores(
@@ -337,7 +426,9 @@ export async function fetchUrbanVulnerabilityGridScores(
   if (params.h3Resolution !== undefined) {
     query.set("h3_resolution", String(params.h3Resolution));
   }
-  if (params.limit !== undefined) {
+  if (params.h3Index) {
+    query.set("h3_index", params.h3Index);
+  } else if (params.limit !== undefined) {
     query.set("limit", String(params.limit));
   }
 
@@ -461,6 +552,7 @@ export interface FetchUrbanAccessibilityGridScoresParams {
   location?: string;
   h3Resolution?: number;
   limit?: number;
+  h3Index?: string;
 }
 
 export async function fetchUrbanAccessibilityGridScores(
@@ -470,7 +562,9 @@ export async function fetchUrbanAccessibilityGridScores(
   const query = new URLSearchParams();
   query.set("location", params.location ?? "bengaluru");
   query.set("h3_resolution", String(params.h3Resolution ?? 8));
-  if (params.limit !== undefined) {
+  if (params.h3Index) {
+    query.set("h3_index", params.h3Index);
+  } else if (params.limit !== undefined) {
     query.set("limit", String(params.limit));
   }
 
@@ -499,6 +593,12 @@ export function indexAccessibilityGridScoresByH3(
   return map;
 }
 
+export type AccessibilitySublayerKey =
+  | "overall"
+  | "park"
+  | "healthcare"
+  | "connectivity";
+
 export interface JoinedAccessibilityPolygonRecord {
   h3_cell_id: string;
   polygon: [number, number][];
@@ -506,16 +606,19 @@ export interface JoinedAccessibilityPolygonRecord {
   unavailable: boolean;
   status: string;
   score_completeness: "complete" | "partial" | "unavailable";
+  raw_walk_m?: number | null;
 }
 
 /**
  * Join canonical H3 grid polygons to precomputed walking-network accessibility
- * scores strictly by exact `h3_cell_id`. Unmapped or disconnected cells remain
- * explicitly `unavailable: true` and are never converted to 0.0.
+ * scores (or individual sub-metrics: park walk, healthcare walk, street connectivity)
+ * strictly by exact `h3_cell_id`. Unmapped or disconnected cells remain explicitly
+ * `unavailable: true` and are never converted to 0.0.
  */
 export function joinUrbanGridWithAccessibilityScores(
   gridCells: UrbanGridCell[],
   accessibilityResponse: UrbanAccessibilityGridScoresResponse | null | undefined,
+  sublayer: AccessibilitySublayerKey = "overall",
 ): {
   records: JoinedAccessibilityPolygonRecord[];
   directionality: "resilience";
@@ -537,21 +640,60 @@ export function joinUrbanGridWithAccessibilityScores(
     seenGridIds.add(cell.h3_cell_id);
 
     const rec = byId.get(cell.h3_cell_id);
-    const rawScore = rec?.network_accessibility_score ?? null;
-    if (
-      rec &&
-      rec.status === "ok" &&
-      rawScore !== null &&
-      Number.isFinite(rawScore)
-    ) {
+    let resolvedScore: number | null = null;
+    let rawWalkM: number | null = null;
+
+    if (rec) {
+      if (sublayer === "overall") {
+        if (
+          rec.status === "ok" &&
+          rec.network_accessibility_score !== null &&
+          Number.isFinite(rec.network_accessibility_score)
+        ) {
+          resolvedScore = rec.network_accessibility_score;
+        }
+      } else if (sublayer === "connectivity") {
+        if (
+          rec.network_connectivity_score !== null &&
+          Number.isFinite(rec.network_connectivity_score)
+        ) {
+          resolvedScore = rec.network_connectivity_score;
+        }
+      } else if (sublayer === "park") {
+        if (
+          rec.park_available &&
+          rec.nearest_park_walk_m !== null &&
+          Number.isFinite(rec.nearest_park_walk_m)
+        ) {
+          rawWalkM = rec.nearest_park_walk_m;
+          // Reuse existing 2,000 m park proximity cap (higher score = nearer)
+          const clamped = Math.max(0, Math.min(2000, rawWalkM));
+          resolvedScore = Math.round((1 - clamped / 2000) * 10000) / 100;
+        }
+      } else if (sublayer === "healthcare") {
+        if (
+          rec.hospital_available &&
+          rec.nearest_hospital_walk_m !== null &&
+          Number.isFinite(rec.nearest_hospital_walk_m)
+        ) {
+          rawWalkM = rec.nearest_hospital_walk_m;
+          // Reuse existing 5,000 m hospital proximity cap (higher score = nearer)
+          const clamped = Math.max(0, Math.min(5000, rawWalkM));
+          resolvedScore = Math.round((1 - clamped / 5000) * 10000) / 100;
+        }
+      }
+    }
+
+    if (resolvedScore !== null && Number.isFinite(resolvedScore)) {
       validRendered += 1;
       records.push({
         h3_cell_id: cell.h3_cell_id,
         polygon: cell.polygon,
-        score: rawScore,
+        score: resolvedScore,
         unavailable: false,
-        status: rec.status,
-        score_completeness: rec.score_completeness ?? "complete",
+        status: rec?.status ?? "ok",
+        score_completeness: rec?.score_completeness ?? "complete",
+        raw_walk_m: rawWalkM,
       });
     } else {
       unavailableRendered += 1;
@@ -562,6 +704,7 @@ export function joinUrbanGridWithAccessibilityScores(
         unavailable: true,
         status: rec?.status ?? "not_in_accessibility_store",
         score_completeness: rec?.score_completeness ?? "unavailable",
+        raw_walk_m: null,
       });
     }
   }

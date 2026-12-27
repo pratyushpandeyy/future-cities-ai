@@ -273,6 +273,27 @@ export interface UrbanGridResponse {
   message?: string | null;
 }
 
+export interface UrbanClimateCompactCell {
+  h3_cell_id: string;
+  centroid_latitude: number;
+  centroid_longitude: number;
+  future_tmax_c?: number | null;
+  future_tmin_c?: number | null;
+  future_precipitation_mm?: number | null;
+  daytime_heat_exposure?: number | null;
+  nighttime_heat_exposure?: number | null;
+  thermal_range?: number | null;
+  precipitation_exposure?: number | null;
+  precipitation_change_pct?: number | null;
+  tmax_ensemble_min?: number | null;
+  tmax_ensemble_max?: number | null;
+  tmin_ensemble_min?: number | null;
+  tmin_ensemble_max?: number | null;
+  prec_ensemble_min?: number | null;
+  prec_ensemble_max?: number | null;
+  unavailable_metrics?: string[];
+}
+
 export interface UrbanClimateResponse {
   location: string;
   supported: boolean;
@@ -290,8 +311,11 @@ export interface UrbanClimateResponse {
   resolved_climate_period?: string | null;
   climate_sampling_method?: string | null;
   cell_count: number;
+  compact?: boolean;
   climate_source_summary: Record<string, unknown>;
+  metric_provenance?: Record<string, Record<string, unknown>> | null;
   cell_features: UrbanClimateCellFeatures[];
+  compact_cells?: UrbanClimateCompactCell[] | null;
   warnings: string[];
   data_quality: string;
   generation_time_ms?: number | null;

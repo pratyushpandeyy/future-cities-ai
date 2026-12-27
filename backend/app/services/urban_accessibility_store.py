@@ -145,6 +145,7 @@ def get_urban_accessibility_grid_scores(
     location: str = "bengaluru",
     h3_resolution: int = 8,
     limit: int = 5000,
+    h3_index: str | None = None,
 ) -> UrbanAccessibilityGridScoresResponse:
     started = time.perf_counter()
     normalized = normalize_location(location)
@@ -176,7 +177,16 @@ def get_urban_accessibility_grid_scores(
         )
 
     store = get_bengaluru_accessibility_store()
-    selected = store.cells[: max(1, min(int(limit), len(store.cells)))]
+    clean_h3 = h3_index.strip() if h3_index and h3_index.strip() else None
+    if clean_h3 is not None:
+        matched = store.cells_by_id.get(clean_h3)
+        if matched is None:
+            raise LookupError(
+                f"Unknown or unsupported H3 cell '{clean_h3}' for Bengaluru accessibility (r8)."
+            )
+        selected = [matched]
+    else:
+        selected = store.cells[: max(1, min(int(limit), len(store.cells)))]
     manifest = store.manifest
 
     return UrbanAccessibilityGridScoresResponse(

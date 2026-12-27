@@ -4,9 +4,24 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import MapboxView from "@/components/MapboxView";
 import MapSearchScenarioBar from "@/components/explore/MapSearchScenarioBar";
-import MapLayerDock from "@/components/explore/MapLayerDock";
+import MapLayerDock, {
+  type MetroAdminOverlayStatus,
+} from "@/components/explore/MapLayerDock";
+import AdminReferenceCard from "@/components/explore/AdminReferenceCard";
+import BasemapSwitcher from "@/components/explore/BasemapSwitcher";
 import CellContextDrawer from "@/components/explore/CellContextDrawer";
 import WardContextDrawer from "@/components/explore/WardContextDrawer";
+import {
+  DEFAULT_CONTEXT_OVERLAYS,
+  METRO_ADMIN_LEVEL_TO_OVERLAY,
+  METRO_ADMIN_OVERLAY_TO_LEVEL,
+  isLayerCompatibleWithGeography,
+  selectPrimaryAnalyticalLayer,
+  type BasemapMode,
+  type ContextOverlayKey,
+  type MapContextOverlayState,
+  type MetroAdminOverlayKey,
+} from "@/components/map/mapLayerRegistry";
 import { useScenario } from "@/lib/scenario/ScenarioContext";
 import {
   monthToSeason,
@@ -35,13 +50,27 @@ import {
   fetchUrbanWardDetail,
   fetchUrbanWardGridScores,
   fetchWardInterventions,
+  findContainingWardUid,
+  getAdminBoundaries,
+  getAirQualityOverview,
+  getHistoricalHeatGridScores,
+  getHistoricalHeatWardScores,
   indexAccessibilityGridScoresByH3,
   indexLstPredictionsByH3,
   indexVulnerabilityGridScoresByH3,
   indexWardGridScoresByUid,
+  isIntentionalAbortError,
   type AdaptationPriorityWardsResponse,
+  type AdminBoundariesResponse,
+  type AdminUnitProperties,
+  type AirQualityOverviewResponse,
+  type BengaluruSearchResultType,
   type GbaCorporationName,
+  type HistoricalHeatGridScoresResponse,
+  type HistoricalHeatWardScoresResponse,
   type LiveEnvironmentCurrentResponse,
+  type MetroAdminLevelKey,
+  type ViirsSeasonKey,
   type UrbanAccessibilityGridScoresResponse,
   type UrbanClimateResponse,
   type UrbanGridCell,
@@ -62,16 +91,63 @@ const BENGALURU_CITY =
 export default function ExploreWorkspace() {
   const searchParams = useSearchParams();
   const initialCellParam = searchParams.get("cell");
+  const initialGeographyParam = searchParams.get("geography");
+  const initialAdminParam = searchParams.get("admin");
   const { scenario, setScenario } = useScenario();
 
   const [selectedNeighbourhood, setSelectedNeighbourhood] =
-    useState("Bengaluru Central");
-  const [focusRequestId, setFocusRequestId] = useState(0);
+    useState("Bengaluru");
+  const [searchTarget, setSearchTarget] = useState<{
+    name: string;
+    lat: number;
+    lon: number;
+    zoom?: number;
+    requestId: number;
+  } | null>(null);
+  const [searchMatchNote, setSearchMatchNote] = useState<string | null>(null);
   const [h3Resolution, setH3Resolution] = useState<number>(8);
   const [activeLayer, setActiveLayer] = useState<UrbanH3LayerKey>(
     "predicted_lst_anomaly",
   );
-  const [opacity, setOpacity] = useState<number>(0.76);
+  const [viirsSeason, setViirsSeason] = useState<ViirsSeasonKey>("all");
+  const [viirsYear, setViirsYear] = useState<number | null>(null);
+  const [viirsGridScores, setViirsGridScores] =
+    useState<HistoricalHeatGridScoresResponse | null>(null);
+  const [viirsWardScores, setViirsWardScores] =
+    useState<HistoricalHeatWardScoresResponse | null>(null);
+  const [viirsLoading, setViirsLoading] = useState(false);
+  const [opacity, setOpacity] = useState<number>(0.68);
+  const [basemapMode, setBasemapMode] = useState<BasemapMode>("dark");
+  const [contextOverlays, setContextOverlays] =
+    useState<MapContextOverlayState>(() => {
+      const base = { ...DEFAULT_CONTEXT_OVERLAYS };
+      if (initialAdminParam) {
+        const requested = new Set(
+          initialAdminParam
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+        (
+          Object.keys(METRO_ADMIN_LEVEL_TO_OVERLAY) as MetroAdminLevelKey[]
+        ).forEach((lvl) => {
+          if (requested.has(lvl)) {
+            base[METRO_ADMIN_LEVEL_TO_OVERLAY[lvl]] = true;
+          }
+        });
+      }
+      return base;
+    });
+  const [metroAdminBoundaries, setMetroAdminBoundaries] = useState<
+    Partial<Record<MetroAdminLevelKey, AdminBoundariesResponse>>
+  >({});
+  const [metroAdminStatus, setMetroAdminStatus] = useState<
+    Partial<Record<MetroAdminLevelKey, MetroAdminOverlayStatus>>
+  >({});
+  const [selectedAdminUnit, setSelectedAdminUnit] =
+    useState<AdminUnitProperties | null>(null);
+  const [airQualityOverview, setAirQualityOverview] =
+    useState<AirQualityOverviewResponse | null>(null);
 
   const [vulnResponse, setVulnResponse] =
     useState<UrbanVulnerabilityResponse | null>(null);
@@ -112,7 +188,9 @@ export default function ExploreWorkspace() {
   const [selectedCellId, setSelectedCellId] = useState<string | null>(
     initialCellParam,
   );
-  const [geographyMode, setGeographyMode] = useState<"h3" | "wards">("h3");
+  const [geographyMode, setGeographyMode] = useState<"h3" | "wards">(
+    initialGeographyParam === "wards" ? "wards" : "h3",
+  );
   const [corporationFilter, setCorporationFilter] =
     useState<GbaCorporationName | null>(null);
   const [selectedWardUid, setSelectedWardUid] = useState<string | null>(null);
@@ -274,14 +352,35 @@ export default function ExploreWorkspace() {
     };
   }, [h3Resolution, lstRetryToken]);
 
-  // 4. Load CMIP6 deployment projections for active SSP / GCM / Period / Month
-  // Request all 4,752 H3 r8 cells (limit=5000) so CMIP6 Macro Heat Hazard covers
-  // the complete canonical Bengaluru grid without duplicating polygon geometry.
+  // Demand flags for lazy-loading inactive H3 r8 analytical layers (Phase D)
+  const needsClimateData =
+    (geographyMode === "h3" && activeLayer === "heat_hazard") ||
+    Boolean(selectedCellId);
+  const needsVulnerabilityData =
+    (geographyMode === "h3" &&
+      (activeLayer === "composite_heat_vulnerability" ||
+        activeLayer === "heat_sensitivity_proxy" ||
+        activeLayer === "green_cooling_capacity" ||
+        activeLayer === "population_exposure")) ||
+    Boolean(selectedCellId);
+  const needsAccessibilityData =
+    (geographyMode === "h3" &&
+      (activeLayer === "network_accessibility" ||
+        activeLayer === "park_accessibility" ||
+        activeLayer === "healthcare_accessibility" ||
+        activeLayer === "street_connectivity")) ||
+    Boolean(selectedCellId);
+
+  // 4. Lazy-load CMIP6 deployment projections ONLY when Heat Hazard layer or Cell Drawer needs it
   useEffect(() => {
+    if (!needsClimateData) return;
     let cancelled = false;
+    const controller = new AbortController();
     const climateLimit = h3Resolution === 8 ? 5000 : h3Resolution <= 6 ? 160 : 1500;
     const requestOptions =
-      climateRetryToken > 0 ? { bypassCache: true } : undefined;
+      climateRetryToken > 0
+        ? { bypassCache: true, signal: controller.signal }
+        : { signal: controller.signal };
     setClimateLoading(true);
     setClimateError(null);
     fetchUrbanClimateDeployment(
@@ -307,14 +406,13 @@ export default function ExploreWorkspace() {
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setClimateResponse(null);
-          setClimateError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load CMIP6 climate projections",
-          );
-        }
+        if (cancelled || controller.signal.aborted || isIntentionalAbortError(err)) return;
+        setClimateResponse(null);
+        setClimateError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load CMIP6 climate projections",
+        );
       })
       .finally(() => {
         if (!cancelled) setClimateLoading(false);
@@ -322,23 +420,25 @@ export default function ExploreWorkspace() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [h3Resolution, scenario, climateRetryToken]);
+  }, [needsClimateData, h3Resolution, scenario, climateRetryToken]);
 
-  // 4b. Load compact full-grid vulnerability scores (all 4,752 H3 r8 cells, no polygons/OSMnx)
-  // Static land-cover & population inputs are cached independently on the backend.
+  // 4b. Lazy-load compact full-grid vulnerability scores ONLY when a vulnerability layer or Cell Drawer needs it
   useEffect(() => {
-    let cancelled = false;
     if (h3Resolution !== 8) {
       setVulnGridScores(null);
       setVulnGridScoresError(null);
       setVulnGridScoresLoading(false);
       return;
     }
+    if (!needsVulnerabilityData) return;
+    let cancelled = false;
+    const controller = new AbortController();
     const requestOptions =
       vulnGridRetryToken > 0
-        ? { bypassCache: true, timeoutMs: 45_000 }
-        : { timeoutMs: 45_000 };
+        ? { bypassCache: true, timeoutMs: 45_000, signal: controller.signal }
+        : { timeoutMs: 45_000, signal: controller.signal };
     setVulnGridScoresLoading(true);
     setVulnGridScoresError(null);
     fetchUrbanVulnerabilityGridScores(
@@ -365,14 +465,13 @@ export default function ExploreWorkspace() {
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setVulnGridScores(null);
-          setVulnGridScoresError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load vulnerability grid scores",
-          );
-        }
+        if (cancelled || controller.signal.aborted || isIntentionalAbortError(err)) return;
+        setVulnGridScores(null);
+        setVulnGridScoresError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load vulnerability grid scores",
+        );
       })
       .finally(() => {
         if (!cancelled) setVulnGridScoresLoading(false);
@@ -380,21 +479,26 @@ export default function ExploreWorkspace() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [h3Resolution, scenario, vulnGridRetryToken]);
+  }, [needsVulnerabilityData, h3Resolution, scenario, vulnGridRetryToken]);
 
-  // 4c. Load precomputed walking-network accessibility scores (static 2026 OSM snapshot)
-  // Decoupled from CMIP6 scenario changes so it never refetches when SSP/period/month changes.
+  // 4c. Lazy-load precomputed walking-network accessibility ONLY when an accessibility layer or Cell Drawer needs it
   useEffect(() => {
-    let cancelled = false;
     if (h3Resolution !== 8) {
       setAccessibilityResponse(null);
       setAccessibilityError(null);
       setAccessibilityLoading(false);
       return;
     }
+    if (!needsAccessibilityData) return;
+    if (accessibilityResponse && accessibilityRetryToken === 0) return;
+    let cancelled = false;
+    const controller = new AbortController();
     const requestOptions =
-      accessibilityRetryToken > 0 ? { bypassCache: true } : undefined;
+      accessibilityRetryToken > 0
+        ? { bypassCache: true, signal: controller.signal }
+        : { signal: controller.signal };
     setAccessibilityLoading(true);
     setAccessibilityError(null);
     fetchUrbanAccessibilityGridScores(
@@ -416,14 +520,13 @@ export default function ExploreWorkspace() {
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setAccessibilityResponse(null);
-          setAccessibilityError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load accessibility scores",
-          );
-        }
+        if (cancelled || controller.signal.aborted || isIntentionalAbortError(err)) return;
+        setAccessibilityResponse(null);
+        setAccessibilityError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load accessibility scores",
+        );
       })
       .finally(() => {
         if (!cancelled) setAccessibilityLoading(false);
@@ -431,45 +534,48 @@ export default function ExploreWorkspace() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [h3Resolution, accessibilityRetryToken]);
+  }, [needsAccessibilityData, h3Resolution, accessibilityRetryToken, accessibilityResponse]);
 
-  // 5b. Load verified Stage 6B GBA 369-ward & 5-corporation boundaries once when entering ward mode
+  // 5b. Load verified Stage 6B GBA 369-ward & 5-corporation boundaries once on mount
+  // (enables stackable ward/corporation overlays in H3 mode and point-in-polygon search resolution)
   useEffect(() => {
-    if (geographyMode !== "wards") return;
+    if (wardBoundaries && wardBoundariesRetryToken === 0) return;
     let cancelled = false;
-    const requestOptions =
-      wardBoundariesRetryToken > 0 ? { bypassCache: true } : undefined;
+    const controller = new AbortController();
     setWardBoundariesLoading(true);
     setWardBoundariesError(null);
-    fetchUrbanWardBoundaries(requestOptions)
+    fetchUrbanWardBoundaries({
+      ...(wardBoundariesRetryToken > 0 ? { bypassCache: true } : {}),
+      signal: controller.signal,
+    })
       .then((resp) => {
         if (!cancelled) setWardBoundaries(resp);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setWardBoundaries(null);
-          setWardBoundariesError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load GBA 369-ward boundaries",
-          );
-        }
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setWardBoundaries(null);
+        setWardBoundariesError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load GBA 369-ward boundaries",
+        );
       })
       .finally(() => {
         if (!cancelled) setWardBoundariesLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [geographyMode, wardBoundariesRetryToken]);
+  }, [wardBoundaries, wardBoundariesRetryToken]);
 
   // 5c. Load compact 369-ward choropleth scores for active CMIP6 scenario (cached; never refetched on corporation filter)
   useEffect(() => {
     if (geographyMode !== "wards") return;
     let cancelled = false;
-    const requestOptions =
-      wardGridRetryToken > 0 ? { bypassCache: true } : undefined;
+    const controller = new AbortController();
     setWardGridScoresLoading(true);
     setWardGridScoresError(null);
     fetchUrbanWardGridScores(
@@ -479,26 +585,29 @@ export default function ExploreWorkspace() {
         model: resolveClimateModelParam(scenario.model),
         month: scenario.month,
       },
-      requestOptions,
+      {
+        ...(wardGridRetryToken > 0 ? { bypassCache: true } : {}),
+        signal: controller.signal,
+      },
     )
       .then((resp) => {
         if (!cancelled) setWardGridScores(resp);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setWardGridScores(null);
-          setWardGridScoresError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load GBA ward choropleth scores",
-          );
-        }
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setWardGridScores(null);
+        setWardGridScoresError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load GBA ward choropleth scores",
+        );
       })
       .finally(() => {
         if (!cancelled) setWardGridScoresLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [geographyMode, scenario, wardGridRetryToken]);
 
@@ -511,8 +620,7 @@ export default function ExploreWorkspace() {
       return;
     }
     let cancelled = false;
-    const requestOptions =
-      wardDetailRetryToken > 0 ? { bypassCache: true } : undefined;
+    const controller = new AbortController();
     setWardDetailLoading(true);
     setWardDetailError(null);
     fetchUrbanWardDetail(
@@ -523,53 +631,27 @@ export default function ExploreWorkspace() {
         model: resolveClimateModelParam(scenario.model),
         month: scenario.month,
       },
-      requestOptions,
+      {
+        ...(wardDetailRetryToken > 0 ? { bypassCache: true } : {}),
+        signal: controller.signal,
+      },
     )
       .then((resp) => {
         if (!cancelled) setWardDetail(resp);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setWardDetail(null);
-          setWardDetailError(
-            err instanceof Error ? err.message : "Failed to load ward detail",
-          );
-        }
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setWardDetail(null);
+        setWardDetailError(
+          err instanceof Error ? err.message : "Failed to load ward detail",
+        );
       })
       .finally(() => {
         if (!cancelled) setWardDetailLoading(false);
       });
     return () => {
       cancelled = true;
-    };
-  }, [geographyMode, selectedWardUid, scenario, wardDetailRetryToken]);
-
-  // 5g. Fetch selected ward Intervention Intelligence (Stage 8)
-  useEffect(() => {
-    if (geographyMode !== "wards" || !selectedWardUid) {
-      setWardInterventions(null);
-      setWardInterventionsLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setWardInterventionsLoading(true);
-    fetchWardInterventions(selectedWardUid, {
-      year: scenario.year,
-      scenario: scenario.ssp,
-      model: resolveClimateModelParam(scenario.model),
-      month: scenario.month,
-    })
-      .then((resp) => {
-        if (!cancelled) setWardInterventions(resp);
-      })
-      .catch(() => {
-        if (!cancelled) setWardInterventions(null);
-      })
-      .finally(() => {
-        if (!cancelled) setWardInterventionsLoading(false);
-      });
-    return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [geographyMode, selectedWardUid, scenario, wardDetailRetryToken]);
 
@@ -577,32 +659,39 @@ export default function ExploreWorkspace() {
   useEffect(() => {
     if (geographyMode !== "wards") return;
     let cancelled = false;
+    const controller = new AbortController();
     setWardAdaptationPriorityLoading(true);
     setWardAdaptationPriorityError(null);
-    fetchAdaptationPriorityWards({
-      year: scenario.year,
-      scenario: scenario.ssp,
-      model: resolveClimateModelParam(scenario.model),
-      month: scenario.month,
-    })
+    fetchAdaptationPriorityWards(
+      {
+        year: scenario.year,
+        scenario: scenario.ssp,
+        model: resolveClimateModelParam(scenario.model),
+        month: scenario.month,
+      },
+      {
+        ...(wardGridRetryToken > 0 ? { bypassCache: true } : {}),
+        signal: controller.signal,
+      },
+    )
       .then((resp) => {
         if (!cancelled) setWardAdaptationPriority(resp);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setWardAdaptationPriority(null);
-          setWardAdaptationPriorityError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load Adaptation Priority Index scores",
-          );
-        }
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setWardAdaptationPriority(null);
+        setWardAdaptationPriorityError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load Adaptation Priority Index scores",
+        );
       })
       .finally(() => {
         if (!cancelled) setWardAdaptationPriorityLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [geographyMode, scenario, wardGridRetryToken]);
 
@@ -614,24 +703,34 @@ export default function ExploreWorkspace() {
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setWardPriorityDetailLoading(true);
-    fetchAdaptationPriorityWardDetail(selectedWardUid, {
-      year: scenario.year,
-      scenario: scenario.ssp,
-      model: resolveClimateModelParam(scenario.model),
-      month: scenario.month,
-    })
+    fetchAdaptationPriorityWardDetail(
+      selectedWardUid,
+      {
+        year: scenario.year,
+        scenario: scenario.ssp,
+        model: resolveClimateModelParam(scenario.model),
+        month: scenario.month,
+      },
+      {
+        ...(wardDetailRetryToken > 0 ? { bypassCache: true } : {}),
+        signal: controller.signal,
+      },
+    )
       .then((resp) => {
         if (!cancelled) setWardPriorityDetail(resp);
       })
-      .catch(() => {
-        if (!cancelled) setWardPriorityDetail(null);
+      .catch((err: unknown) => {
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setWardPriorityDetail(null);
       })
       .finally(() => {
         if (!cancelled) setWardPriorityDetailLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [geographyMode, selectedWardUid, scenario, wardDetailRetryToken]);
 
@@ -643,24 +742,34 @@ export default function ExploreWorkspace() {
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setWardInterventionsLoading(true);
-    fetchWardInterventions(selectedWardUid, {
-      year: scenario.year,
-      scenario: scenario.ssp,
-      model: resolveClimateModelParam(scenario.model),
-      month: scenario.month,
-    })
+    fetchWardInterventions(
+      selectedWardUid,
+      {
+        year: scenario.year,
+        scenario: scenario.ssp,
+        model: resolveClimateModelParam(scenario.model),
+        month: scenario.month,
+      },
+      {
+        ...(wardDetailRetryToken > 0 ? { bypassCache: true } : {}),
+        signal: controller.signal,
+      },
+    )
       .then((resp) => {
         if (!cancelled) setWardInterventions(resp);
       })
-      .catch(() => {
-        if (!cancelled) setWardInterventions(null);
+      .catch((err: unknown) => {
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setWardInterventions(null);
       })
       .finally(() => {
         if (!cancelled) setWardInterventionsLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [geographyMode, selectedWardUid, scenario, wardDetailRetryToken]);
 
@@ -696,9 +805,32 @@ export default function ExploreWorkspace() {
   }, [selectedCellId]);
 
   const handleSelectNeighbourhood = useCallback(
-    (name: string, lat: number, lon: number) => {
+    (
+      name: string,
+      lat: number,
+      lon: number,
+      meta?: {
+        resultType?: BengaluruSearchResultType;
+        wardUid?: string | null;
+        zoom?: number;
+        subtitle?: string;
+      },
+    ) => {
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
       setSelectedNeighbourhood(name);
-      setFocusRequestId((n) => n + 1);
+      setSearchTarget({
+        name,
+        lat,
+        lon,
+        zoom: meta?.zoom ?? 13.8,
+        requestId: Date.now(),
+      });
+
+      const resolvedWardUid =
+        meta?.wardUid ??
+        findContainingWardUid(lat, lon, wardBoundaries?.wards_geojson);
+
+      // Find nearest canonical H3 r8 cell
       const searchPool: Array<{
         h3_cell_id: string;
         centroid_latitude: number;
@@ -707,6 +839,7 @@ export default function ExploreWorkspace() {
         urbanGridCells.length > 0
           ? urbanGridCells
           : (vulnResponse?.cells ?? []);
+      let nearestCellId: string | null = null;
       if (searchPool.length > 0) {
         let nearest = searchPool[0];
         let bestSq = Number.POSITIVE_INFINITY;
@@ -718,21 +851,232 @@ export default function ExploreWorkspace() {
             nearest = c;
           }
         }
-        setSelectedCellId(nearest.h3_cell_id);
+        nearestCellId = nearest.h3_cell_id;
+      }
+
+      // If user explicitly picked a GBA Ward or is in Ward mode and point lies in a ward
+      if (meta?.resultType === "ward" && resolvedWardUid) {
+        setGeographyMode("wards");
+        setCorporationFilter(null);
+        setSelectedCellId(null);
+        setSelectedWardUid(resolvedWardUid);
+        setSearchMatchNote(`${name} · Exact GBA ward boundary`);
+      } else if (geographyMode === "wards" && resolvedWardUid) {
+        setCorporationFilter(null);
+        setSelectedWardUid(resolvedWardUid);
+        setSearchMatchNote(`${name} · Resolved to containing GBA ward`);
+      } else if (geographyMode === "wards" && !resolvedWardUid) {
+        // Locality lies outside 369 GBA municipal limits -> switch honestly to nearest H3 cell
+        setGeographyMode("h3");
+        setSelectedWardUid(null);
+        if (nearestCellId) setSelectedCellId(nearestCellId);
+        setSearchMatchNote(
+          `${name} · Outside GBA ward limits; showing nearest H3 r8 cell`,
+        );
+      } else {
+        if (nearestCellId) setSelectedCellId(nearestCellId);
+        setSearchMatchNote(
+          resolvedWardUid
+            ? `${name} · Nearest H3 r8 cell (within GBA)`
+            : `${name} · Nearest H3 r8 cell (outside GBA limits)`,
+        );
       }
     },
-    [activeLayer, urbanGridCells, vulnResponse],
+    [geographyMode, urbanGridCells, vulnResponse, wardBoundaries],
   );
+
+  // Sync geography=h3 | geography=wards and active metro admin overlays (?admin=...) into URL query params
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const current = new URLSearchParams(window.location.search);
+    let changed = false;
+    if (current.get("geography") !== geographyMode) {
+      current.set("geography", geographyMode);
+      changed = true;
+    }
+    const activeAdminLevels = (
+      Object.entries(METRO_ADMIN_OVERLAY_TO_LEVEL) as Array<
+        [MetroAdminOverlayKey, MetroAdminLevelKey]
+      >
+    )
+      .filter(([overlayKey]) => contextOverlays[overlayKey])
+      .map(([, level]) => level)
+      .sort();
+    const nextAdminParam = activeAdminLevels.join(",");
+    const prevAdminParam = current.get("admin") ?? "";
+    if (nextAdminParam !== prevAdminParam) {
+      if (nextAdminParam) {
+        current.set("admin", nextAdminParam);
+      } else {
+        current.delete("admin");
+      }
+      changed = true;
+    }
+    if (changed) {
+      const nextSearch = current.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+      window.history.replaceState(window.history.state, "", nextUrl);
+    }
+  }, [
+    geographyMode,
+    contextOverlays.municipalityBoundaries,
+    contextOverlays.gramPanchayatBoundaries,
+    contextOverlays.villageBoundaries,
+    contextOverlays.talukBoundaries,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const g = params.get("geography");
+      if (g === "wards" || g === "h3") {
+        setGeographyMode((prev) => (prev === g ? prev : g));
+      }
+      const adminParam = params.get("admin") ?? "";
+      const requested = new Set(
+        adminParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
+      setContextOverlays((prev) => ({
+        ...prev,
+        municipalityBoundaries: requested.has("municipality"),
+        gramPanchayatBoundaries: requested.has("gram_panchayat"),
+        villageBoundaries: requested.has("village"),
+        talukBoundaries: requested.has("taluk"),
+      }));
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  // Lazy-load Stage 12.6 Air Quality overview (stations + native ~40 km CAMS grid) only when toggled on
+  useEffect(() => {
+    if (
+      !contextOverlays.airQualityStations &&
+      !contextOverlays.airQualityModelGrid
+    ) {
+      return;
+    }
+    if (airQualityOverview) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    getAirQualityOverview({ signal: controller.signal })
+      .then((resp) => {
+        if (!cancelled) setAirQualityOverview(resp);
+      })
+      .catch(() => {
+        // Non-blocking: overlays stay empty if AQ endpoint is unreachable
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    contextOverlays.airQualityStations,
+    contextOverlays.airQualityModelGrid,
+    airQualityOverview,
+  ]);
+
+  // Lazy-load enabled metropolitan administrative boundary overlays on demand (never fetches disabled levels)
+  useEffect(() => {
+    const enabledLevels = (
+      Object.entries(METRO_ADMIN_OVERLAY_TO_LEVEL) as Array<
+        [MetroAdminOverlayKey, MetroAdminLevelKey]
+      >
+    )
+      .filter(([overlayKey]) => contextOverlays[overlayKey])
+      .map(([, level]) => level);
+
+    if (enabledLevels.length === 0) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    enabledLevels.forEach((level) => {
+      if (metroAdminBoundaries[level]) return;
+      setMetroAdminStatus((prev) => ({
+        ...prev,
+        [level]: { ...prev[level], loading: true, error: null },
+      }));
+      getAdminBoundaries(level, { signal: controller.signal })
+        .then((resp) => {
+          if (cancelled) return;
+          setMetroAdminBoundaries((prev) => ({ ...prev, [level]: resp }));
+          setMetroAdminStatus((prev) => ({
+            ...prev,
+            [level]: {
+              loading: false,
+              available: resp.available,
+              featureCount: resp.feature_count,
+              unavailableReason: resp.unavailable_reason,
+              error: null,
+            },
+          }));
+        })
+        .catch((err: unknown) => {
+          if (cancelled || isIntentionalAbortError(err)) return;
+          setMetroAdminStatus((prev) => ({
+            ...prev,
+            [level]: {
+              loading: false,
+              available: false,
+              featureCount: 0,
+              unavailableReason: null,
+              error:
+                err instanceof Error
+                  ? err.message
+                  : "Failed to load administrative boundaries",
+            },
+          }));
+        });
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    contextOverlays.municipalityBoundaries,
+    contextOverlays.gramPanchayatBoundaries,
+    contextOverlays.villageBoundaries,
+    contextOverlays.talukBoundaries,
+    metroAdminBoundaries,
+  ]);
 
   const handleSelectLayer = useCallback(
     (layer: UrbanH3LayerKey) => {
-      setActiveLayer(layer);
-      if (layer === "predicted_lst_anomaly" && h3Resolution !== 8) {
+      // Stage 12.3: Changing the analytical layer NEVER silently changes geography mode
+      const resolved = selectPrimaryAnalyticalLayer(layer, geographyMode);
+      setActiveLayer(resolved.activeLayer);
+      if (
+        (resolved.activeLayer === "predicted_lst_anomaly" ||
+          resolved.activeLayer === "park_accessibility" ||
+          resolved.activeLayer === "healthcare_accessibility" ||
+          resolved.activeLayer === "street_connectivity") &&
+        h3Resolution !== 8
+      ) {
         setH3Resolution(8);
       }
     },
-    [h3Resolution],
+    [geographyMode, h3Resolution],
   );
+
+  const handleToggleContextOverlay = useCallback((key: ContextOverlayKey) => {
+    setContextOverlays((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  }, []);
+
+  const handleBasemapModeChange = useCallback((nextMode: BasemapMode) => {
+    setBasemapMode(nextMode);
+    if (nextMode === "3d") {
+      setContextOverlays((prev) => ({ ...prev, buildings3d: true }));
+    }
+  }, []);
 
   const selectedVulnCell = useMemo(
     () =>
@@ -765,17 +1109,16 @@ export default function ExploreWorkspace() {
 
   const handleGeographyModeChange = useCallback(
     (nextMode: "h3" | "wards") => {
+      // Stage 12.3: Preserve the selected analytical layer; if incompatible (e.g. API in Metropolitan View),
+      // MapLayerDock surfaces an explicit user-initiated action instead of silently switching metrics.
       setGeographyMode(nextMode);
       if (nextMode === "wards") {
         setSelectedCellId(null);
       } else {
         setSelectedWardUid(null);
-        if (activeLayer === "adaptation_priority") {
-          setActiveLayer("predicted_lst_anomaly");
-        }
       }
     },
-    [activeLayer],
+    [],
   );
 
   const handleCorporationFilterChange = useCallback(
@@ -801,8 +1144,57 @@ export default function ExploreWorkspace() {
     return indexWardGridScoresByUid(wardGridScores).get(selectedWardUid) ?? null;
   }, [selectedWardUid, wardGridScores]);
 
+  const isViirsLayerActive =
+    activeLayer === "viirs_day_lst" ||
+    activeLayer === "viirs_night_lst" ||
+    activeLayer === "viirs_day_night_diff";
+
+  // Stage 13: Lazily fetch NASA VIIRS VNP21A2.002 H3 or Ward scores ONLY when a VIIRS layer is selected
+  useEffect(() => {
+    if (!isViirsLayerActive) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    setViirsLoading(true);
+    const params = { season: viirsSeason, year: viirsYear };
+
+    const req =
+      geographyMode === "wards"
+        ? getHistoricalHeatWardScores(params, { signal: controller.signal }).then(
+            (resp) => {
+              if (!cancelled) setViirsWardScores(resp);
+            },
+          )
+        : getHistoricalHeatGridScores(params, { signal: controller.signal }).then(
+            (resp) => {
+              if (!cancelled) setViirsGridScores(resp);
+            },
+          );
+
+    req
+      .catch((err: unknown) => {
+        if (cancelled || isIntentionalAbortError(err)) return;
+      })
+      .finally(() => {
+        if (!cancelled) setViirsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [isViirsLayerActive, geographyMode, viirsSeason, viirsYear]);
+
   const wardViewStats = useMemo(() => {
     if (geographyMode !== "wards" || !wardBoundaries?.wards_geojson) return null;
+    if (isViirsLayerActive) {
+      const wards = (viirsWardScores?.wards ?? []).filter(
+        (w) => !corporationFilter || w.corporation.toLowerCase() === corporationFilter.toLowerCase(),
+      );
+      return {
+        renderedWards: wards.length,
+        partialWards: wards.filter((w) => w.is_small_ward_sub_viirs_1km).length,
+      };
+    }
     const built =
       activeLayer === "adaptation_priority"
         ? buildAdaptationPriorityGeoJson(
@@ -827,6 +1219,8 @@ export default function ExploreWorkspace() {
     wardBoundaries,
     wardGridScores,
     wardAdaptationPriority,
+    isViirsLayerActive,
+    viirsWardScores,
     activeLayer,
     selectedWardUid,
     corporationFilter,
@@ -867,7 +1261,12 @@ export default function ExploreWorkspace() {
           }
         : null;
     }
-    if (activeLayer === "network_accessibility") {
+    if (
+      activeLayer === "network_accessibility" ||
+      activeLayer === "park_accessibility" ||
+      activeLayer === "healthcare_accessibility" ||
+      activeLayer === "street_connectivity"
+    ) {
       return accessibilityError
         ? {
             message: accessibilityError,
@@ -900,7 +1299,8 @@ export default function ExploreWorkspace() {
         cities={[BENGALURU_CITY]}
         selectedCityName={BENGALURU_CITY.name}
         focusedCityName={BENGALURU_CITY.name}
-        focusRequestId={focusRequestId}
+        focusRequestId={0}
+        searchTarget={searchTarget}
         areaRisk={null}
         regionalMapping={null}
         regionBoundary={null}
@@ -919,14 +1319,31 @@ export default function ExploreWorkspace() {
         urbanH3Layer={activeLayer}
         urbanH3Opacity={opacity}
         selectedUrbanH3CellId={selectedCellId}
-        onSelectUrbanH3Cell={setSelectedCellId}
+        onSelectUrbanH3Cell={(cellId) => {
+          setSelectedAdminUnit(null);
+          setSelectedCellId(cellId);
+        }}
         geographyMode={geographyMode}
         wardBoundaries={wardBoundaries}
         wardGridScores={wardGridScores}
         wardAdaptationPriority={wardAdaptationPriority}
         corporationFilter={corporationFilter}
         selectedWardUid={selectedWardUid}
-        onSelectWard={setSelectedWardUid}
+        onSelectWard={(wardUid) => {
+          setSelectedAdminUnit(null);
+          setSelectedWardUid(wardUid);
+        }}
+        basemapMode={basemapMode}
+        contextOverlays={contextOverlays}
+        metroAdminBoundaries={metroAdminBoundaries}
+        airQualityOverview={airQualityOverview}
+        viirsGridScores={viirsGridScores}
+        viirsWardScores={viirsWardScores}
+        selectedAdminUnitId={selectedAdminUnit?.admin_id ?? null}
+        onSelectAdminUnit={(unit) => {
+          setSelectedCellId(null);
+          setSelectedAdminUnit(unit);
+        }}
         onSelectCity={() => {}}
         onInspectArea={() => {}}
       />
@@ -936,7 +1353,20 @@ export default function ExploreWorkspace() {
         onSelectNeighbourhood={handleSelectNeighbourhood}
         scenario={scenario}
         onScenarioChange={setScenario}
-        isStaticLstLayerActive={activeLayer === "predicted_lst_anomaly"}
+        isStaticLstLayerActive={
+          activeLayer === "predicted_lst_anomaly" || isViirsLayerActive
+        }
+        searchMatchNote={searchMatchNote}
+      />
+
+      <BasemapSwitcher
+        mode={basemapMode}
+        onChange={handleBasemapModeChange}
+        offsetRight={Boolean(
+          (geographyMode === "wards" && selectedWardUid) ||
+            selectedCellId ||
+            selectedAdminUnit,
+        )}
       />
 
       <MapLayerDock
@@ -950,12 +1380,14 @@ export default function ExploreWorkspace() {
           geographyMode === "wards"
             ? wardBoundariesLoading ||
               wardGridScoresLoading ||
-              wardAdaptationPriorityLoading
+              wardAdaptationPriorityLoading ||
+              viirsLoading
             : vulnLoading ||
               lstLoading ||
               climateLoading ||
               vulnGridScoresLoading ||
-              accessibilityLoading
+              accessibilityLoading ||
+              viirsLoading
         }
         lstResponse={lstResponse}
         lstModels={lstModels}
@@ -968,7 +1400,25 @@ export default function ExploreWorkspace() {
         onCorporationFilterChange={handleCorporationFilterChange}
         wardCountInView={wardViewStats?.renderedWards ?? null}
         partialWardCountInView={wardViewStats?.partialWards ?? null}
+        basemapMode={basemapMode}
+        contextOverlays={contextOverlays}
+        onToggleContextOverlay={handleToggleContextOverlay}
+        metroAdminStatus={metroAdminStatus}
+        viirsSeason={viirsSeason}
+        onViirsSeasonChange={setViirsSeason}
+        viirsYear={viirsYear}
+        onViirsYearChange={setViirsYear}
       />
+
+      {selectedAdminUnit &&
+      !(geographyMode === "wards" && selectedWardUid) &&
+      !selectedCellId ? (
+        <AdminReferenceCard
+          unit={selectedAdminUnit}
+          scenario={scenario}
+          onClose={() => setSelectedAdminUnit(null)}
+        />
+      ) : null}
 
       {geographyMode === "wards" && selectedWardUid ? (
         <WardContextDrawer
