@@ -1,190 +1,668 @@
-# Future Cities AI — Urban Climate Adaptation & Risk Intelligence Platform
+# Future Cities AI 🌍
+### Urban Climate Adaptation & Geospatial Intelligence Platform
 
-**Future Cities AI** is an urban climate adaptation and risk intelligence platform designed to identify neighbourhood-level climate vulnerabilities, quantify environmental and population exposure, and eventually prioritise urban adaptation interventions.
+**Understanding how cities experience climate stress — and helping identify where adaptation matters most.**
 
-Its initial geographical focus is **Bengaluru** (Bengaluru Urban administrative boundary), built as a high-resolution **H3** analytical platform with a **Next.js / React / TypeScript** frontend and a **FastAPI / Python** backend.
+Future Cities AI is a geospatial urban climate intelligence platform that combines satellite observations, environmental datasets, population exposure, climate projections, and urban infrastructure data to understand neighbourhood-level climate vulnerability.
+
+Starting with Bengaluru, the platform enables users to explore urban heat patterns, investigate the physical and environmental characteristics that distinguish neighbourhoods, compare administrative areas, and screen potential climate adaptation interventions.
+
+Rather than presenting isolated climate scores, Future Cities AI aims to explain **why different urban areas experience different environmental conditions, who may be exposed, and what adaptation measures deserve further investigation.**
 
 ---
 
-## Current Architecture & Implementation Status
+## 1. Project Overview
 
-### Technology Stack (Implemented in Repository)
-- **Frontend:** Next.js 16, React, TypeScript, Mapbox GL JS (`frontend/`).
-- **Backend:** FastAPI, Python 3.12, Pydantic v2 (`backend/app/`).
-- **Database Foundation:** PostgreSQL / PostGIS schema and SQLAlchemy models (`backend/app/db/`), optional at runtime with local file fallbacks.
-- **Spatial Indexing & Geospatial Processing:** Uber H3 (`h3`), `rasterio`, `numpy`, `pandas`, `pyarrow`, `shapely`, `osmnx`, `networkx`.
-- **Satellite & Environmental Pipelines:** Microsoft Planetary Computer STAC + windowed Cloud Optimized GeoTIFF (COG) Landsat 8/9 Collection 2 Level-2 (`ST_B10`), local 10m ESA WorldCover 2021 v200 zonal aggregation, and ~100m WorldPop 2020 baseline population aggregation.
-- **Offline ML Experimentation Pipeline:** `scikit-learn` (Ridge) and `catboost` (CatBoostRegressor) with strict nested spatially grouped (`h3_parent_r5`) and spatio-temporal validation (`backend/scripts/`).
+Cities experience climate change unevenly. Urban morphology, vegetation, land cover, population distribution, infrastructure, and local environmental conditions all influence how neighbourhoods experience climate-related stress.
 
-### Capability Maturity Matrix
+However, these datasets are often fragmented across different sources, spatial resolutions, and analytical tools.
 
-| Capability | Status | Details |
+Future Cities AI brings these sources together through a common geospatial intelligence platform.
+
+### Core capabilities
+
+- **Urban Heat Intelligence:** Explore historical daytime and nighttime land-surface temperature patterns using Landsat and VIIRS satellite observations.
+- **Urban Attribute Intelligence:** Understand differences in building coverage, built-up land, vegetation, water, road morphology, terrain, and population density.
+- **Neighbourhood Comparison:** Compare wards across physical, environmental, thermal, vulnerability, and accessibility dimensions.
+- **Climate Scenario Analysis:** Examine future regional climate conditions under different CMIP6 emissions pathways.
+- **Vulnerability Screening:** Combine heat hazard, population exposure, sensitivity, and adaptive-capacity indicators.
+- **Spatial Analysis:** Identify spatial clusters, local outliers, and statistically significant patterns in urban heat.
+- **Adaptation Intelligence:** Screen potential interventions based on suitability, confidence, and feasibility.
+- **Climate Advisor:** Query structured geospatial evidence and curated climate research through a grounded AI assistant.
+
+### Geographic scope
+
+The initial implementation focuses on Bengaluru and its surrounding metropolitan region:
+
+- 4,752 H3 resolution-8 analytical cells.
+- 369 Greater Bengaluru Area municipal wards.
+- 5 municipal corporations.
+- Wider administrative coverage including municipalities, gram panchayats, villages, and taluks.
+
+The architecture is designed around reusable spatial datasets and services, allowing future expansion to additional urban regions.
+
+---
+
+## 2. Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| Frontend | Next.js 16, React, TypeScript, Tailwind CSS |
+| Geospatial Visualisation | Mapbox GL JS, SVG-based choropleths |
+| Backend | Python 3.12, FastAPI, Pydantic |
+| Spatial Processing | H3, GeoPandas, Shapely, PyProj, Rasterio |
+| Spatial Database | PostgreSQL 16, PostGIS 3.4, SQLAlchemy, GeoAlchemy2 |
+| Network Analysis | OSMnx, NetworkX |
+| Data Processing | NumPy, Pandas, PyArrow, SciPy |
+| Machine Learning | Scikit-learn, CatBoost |
+| Satellite Data | Landsat 8/9, NASA VIIRS |
+| Environmental Data | ESA WorldCover, WorldPop, Copernicus DEM |
+| Climate Data | WorldClim CMIP6 |
+| Air Quality | Copernicus Atmosphere Monitoring Service (CAMS) |
+| Weather | Open-Meteo |
+| AI / RAG | Gemini-first architecture, embeddings, hybrid retrieval |
+
+---
+
+## 3. System Architecture
+
+The application follows a modular frontend-backend architecture.
+
+```text
+                         ┌─────────────────────────┐
+                         │       Next.js UI        │
+                         │                         │
+                         │  Overview               │
+                         │  Explore                │
+                         │  Neighbourhood Dossier  │
+                         │  Ward Comparison        │
+                         │  Insights               │
+                         │  Climate Advisor        │
+                         └────────────┬────────────┘
+                                      │
+                                      ▼
+                         ┌─────────────────────────┐
+                         │       FastAPI           │
+                         │                         │
+                         │  Urban Intelligence     │
+                         │  Climate Services       │
+                         │  Vulnerability APIs     │
+                         │  Spatial Analysis       │
+                         │  Adaptation Screening   │
+                         │  Advisor / RAG          │
+                         └────────────┬────────────┘
+                                      │
+                    ┌─────────────────┼──────────────────┐
+                    ▼                 ▼                  ▼
+             ┌────────────┐   ┌──────────────┐   ┌──────────────┐
+             │ H3 / Local │   │ PostgreSQL / │   │ External     │
+             │ Data Assets│   │ PostGIS      │   │ Data Sources │
+             └────────────┘   └──────────────┘   └──────────────┘
+                    │                 │                  │
+                    ▼                 ▼                  ▼
+              Parquet /          Spatial            Satellite /
+              GeoJSON             Queries             Climate /
+                                                       Environment
+```
+
+### Spatial data architecture
+
+H3 is used as the common analytical grid for joining environmental, population, climate, and satellite-derived datasets.
+
+PostGIS provides indexed spatial storage and querying for:
+
+- Administrative boundaries.
+- H3 geometries.
+- Infrastructure locations.
+- Point-in-polygon resolution.
+- Proximity and spatial aggregation queries.
+
+The implementation retains Python-based spatial processing and local-file fallbacks. PostGIS is particularly useful for more complex, concurrent, and larger-scale spatial workloads.
+
+---
+
+## 4. Data Sources & Scientific Pipelines
+
+The platform integrates multiple publicly available environmental and geospatial datasets.
+
+| Dataset | Native Resolution | Application |
 |---|---|---|
-| Canonical Bengaluru H3 Grid (`r6`–`r9`, `4,752` cells at `r8`) | **Implemented** | `backend/app/services/urban_grid.py`, `GET /api/urban-grid` |
-| 10m ESA WorldCover 2021 Zonal Aggregation + Tree-Canopy Separation | **Implemented** | Strip-windowed exact pixel histograms (`urban_environment.py`, `GET /api/urban-environment`) |
-| ~100m WorldPop 2020 Baseline Population Aggregation | **Implemented** | Clipped Bengaluru raster (`population_data.py`, `scripts/prepare_worldpop_bengaluru.py`) |
-| WorldClim v2.1 CMIP6 Future Climate Sampling (`2.5 arc-min` / ~4.5 km) | **Implemented** | `urban_climate.py`, `GET /api/urban-climate` |
-| Unified H3 Join, IPCC Vulnerability Screening, UTCI Biometeorology & RC Living-Room Simulator | **Implemented** | `urban_intelligence.py`, `urban_vulnerability.py`, `GET /api/urban-vulnerability` |
-| Live 15-min Hyper-Local Bengaluru Weather Nowcast (Open-Meteo) | **Implemented** | `urban_weather.py`, `GET /api/urban-weather` |
-| Gemini-First RAG Climate Advisor (`POST /api/advisor/query`) | **Implemented** | Grounded in H3 evidence + Bengaluru policy/research chunks (`llm_client.py`, `advisor_engine.py`) |
-| Bengaluru Mapbox GL JS Workspace & H3 Cell Inspector | **Implemented** | `frontend/app/map/page.tsx`, `frontend/components/BengaluruH3Inspector.tsx` |
-| Landsat 8/9 C2 L2 `ST_B10` Windowed COG Pipeline & 2021–2025 Harvest | **Implemented** | `urban_lst.py`, `scripts/prepare_bengaluru_landsat_lst.py` (`79,997` obs cached locally) |
-| Offline Bengaluru LST ML Pipeline (Feature Builder + Nested HPO) | **Implemented (Research / Offline)** | `urban_lst_features.py`, `train_bengaluru_lst_model.py`, `tune_bengaluru_lst_models.py` — **not** integrated into production API/UI |
-| Persistent OSMnx Walking Network Cache (`urban_network.py`) | **Partially Implemented** | Code, GraphML persistence logic, and unit tests exist; local Bengaluru GraphML cache is not pre-built offline |
-| Copernicus DEM GLO-30 Elevation (`urban_environment.py`) | **Partially Implemented** | Remote COG sampling hook exists but is disabled by default (`REMOTE_ENVIRONMENTAL_FEATURES_ENABLED=false`) and `0%` cached locally |
-| H3 Flood Hazard / Water Stress / Air Quality Layers | **Planned** | Explicitly returned as `Unavailable` (rainfall alone is not a flood map) |
-| Stage 3 Enriched ML Features (Landsat Optical Indices, Local DEM, OSM Morphology) & SHAP | **Planned** | Next roadmap phase — not yet implemented |
+| ESA WorldCover 2021 | 10m | Land-cover classification, vegetation, built-up and water fractions |
+| WorldPop 2020 | ~100m | Population density and exposure context |
+| Landsat 8/9 C2 L2 | ~100m native thermal | Historical daytime land-surface temperature |
+| NASA VIIRS VNP21A2 | ~926.6m | Historical daytime and nighttime land-surface temperature |
+| WorldClim CMIP6 | ~4.5km | Future regional climate scenarios |
+| Copernicus DEM GLO-30 | 30m | Elevation and terrain characteristics |
+| OpenStreetMap | Variable | Roads, buildings, parks, healthcare, and walking networks |
+| CAMS | Regional grid | Modelled air-quality context |
+| Open-Meteo | Model-dependent | Current weather context |
+
+### 4.1 Land-cover intelligence
+
+ESA WorldCover 2021 is processed using full-polygon, windowed raster aggregation.
+
+The pipeline extracts:
+
+- Tree-cover fraction.
+- Built-up fraction.
+- Cropland fraction.
+- Grassland fraction.
+- Shrubland fraction.
+- Bare-land fraction.
+- Water fraction.
+- Other land-cover fractions.
+
+Tree cover is explicitly separated from other forms of green land cover rather than treating cropland, grassland, and shrubland as equivalent to tree canopy.
+
+### 4.2 Population exposure
+
+WorldPop 2020 provides population-density estimates aggregated onto the H3 grid.
+
+Population density is represented in people per square kilometre, with missing observations preserved rather than silently converted to zero.
+
+### 4.3 Landsat historical surface temperature
+
+The Landsat 8/9 Collection 2 Level-2 `ST_B10` pipeline:
+
+- Discovers scenes using Microsoft Planetary Computer STAC.
+- Streams Bengaluru-specific windows from Cloud Optimized GeoTIFFs.
+- Applies official USGS surface-temperature scaling.
+- Performs cloud, quality, and physical-range filtering.
+- Aggregates observations onto H3 cells.
+- Produces scene-relative daytime surface-temperature anomalies.
+
+The 2021–2025 harvest produced:
+
+- 79,997 observations.
+- 4,738 unique H3 r8 cells.
+- 19 accepted Landsat scenes.
+
+The primary Track B variable, `delta_lst_median_c`, represents daytime surface-temperature anomaly relative to the Bengaluru terrestrial median.
+
+It is not absolute temperature and should not be interpreted as air temperature or human thermal comfort.
+
+### 4.4 VIIRS historical heat intelligence
+
+NASA Suomi-NPP VIIRS `VNP21A2.002` provides eight-day land-surface temperature composites.
+
+The Bengaluru pipeline processes 229 composites covering 2021–2025.
+
+It supports:
+
+- Historical daytime LST.
+- Historical nighttime LST.
+- Day-night temperature comparisons.
+- Seasonal analysis.
+- Ward-level aggregation.
+- Spatial heat cluster analysis.
+
+The native pixel size is approximately 926.6m. Multiple H3 cells may inherit the same VIIRS pixel value, so the H3 grid must not be interpreted as independent satellite observations at H3 resolution.
+
+### 4.5 Future climate scenarios
+
+WorldClim v2.1 CMIP6 data provides regional climate projections under different Shared Socioeconomic Pathways:
+
+- SSP1-2.6
+- SSP2-4.5
+- SSP3-7.0
+- SSP5-8.5
+
+These projections help explore how regional climate conditions may evolve under different emissions pathways.
+
+The source resolution is approximately 2.5 arc-minutes (~4.5km). Assigning these values to wards or H3 cells does not create neighbourhood-scale climate projections.
 
 ---
 
-## Bengaluru Scientific & Data Pipeline
+## 5. Urban Attribute Intelligence
 
-1. **Spatial Grid (`H3 r8`):** The canonical Bengaluru Urban polygon (`bangalore_urban.geojson`) tessellates into **`4,752` H3 `r8` cells** (mean area `0.759 km²`). H3 is a common analytical join grid; it does not increase the native resolution of source datasets.
-2. **ESA WorldCover 2021 (`10m` native) Zonal Aggregation:** Full-polygon pixel histograms (`43,126,045` valid 10m pixels across `4,752` cells, zero double-counting) separate overhead **`tree_cover_fraction`** (`10`) from **`built_up_fraction`** (`50`), **`cropland_fraction`** (`40`), **`grassland_fraction`** (`30`), **`bare_land_fraction`** (`60`), **`water_fraction`** (`80`), and **`other_land_cover_fraction`** (`20, 70, 90, 95, 100`, with **`shrubland_fraction`** preserved separately and never labeled `"unknown"`). Downstream shade/cooling calculations use `tree_cover_fraction` rather than equating dry cropland or shrubland with tree canopy.
-3. **WorldPop 2020 (`~100m` native):** Baseline population counts aggregated into `population_density_per_km2` (`99.98%` cell coverage; `1` missing cell preserved as `NaN`, never turned into `0`).
-4. **Landsat 8/9 Collection 2 Level-2 Surface Temperature (`ST_B10`):**
-   - Discovered via Microsoft Planetary Computer STAC (`WRS 144/051`, Tier 1, `2021–2025`, pre-monsoon March–May, `eo:cloud_cover <= 30%`) and read via Bengaluru-windowed COG HTTP range requests (`[2246 × 2444]` pixels in `EPSG:32643`, never downloading full scenes).
-   - Converted with official USGS scaling: `ST(K) = DN × 0.00341802 + 149.0`, `ST(°C) = ST(K) - 273.15`.
-   - Quality-controlled via `QA_PIXEL` (bits 0–5), `QA_RADSAT` (Bit 11 terrain occlusion only — TIRS is not affected by radiometric saturation), `ST_QA <= 3.5 K`, `ST_CDIST >= 0.20 km`, physical range `5–70 °C`, per-cell valid fraction `>= 0.70`, and scene terrestrial usable fraction `>= 0.60`.
-   - **Native thermal resolution disclosure:** Landsat TIRS native thermal resolution is **approximately 100m**, resampled onto the delivered **30m** UTM grid. Resampled 30m pixels are **not** independent thermal measurements; per-cell `approx_native_100m_footprint_count` is reported strictly as an area-equivalent estimate.
-5. **Scene-Relative Daytime LST Anomaly (`delta_lst_median_c`):**
-   - Computed per scene relative to the Bengaluru terrestrial median (`water_fraction <= 0.20`; water-heavy cells are excluded from the terrestrial baseline and evaluated separately as an out-of-distribution stress test).
-   - **Critical variable distinction:** The ML target is **scene-relative daytime (~10:40 AM IST) radiometric Land Surface Temperature anomaly (`°C`)**. It is **NOT** 2m air temperature, **NOT** UTCI, **NOT** human thermal comfort, and **NOT** a future climate forecast.
-6. **Offline Eight-Feature ML Pipeline:** Models `delta_lst_median_c` using `tree_cover_fraction`, `built_up_fraction`, `cropland_fraction`, `grassland_fraction`, `shrubland_fraction`, `bare_land_fraction`, `water_fraction`, and `log1p_population_density_per_km2` with Ridge and CatBoost under spatially grouped (`h3_parent_r5`) buffered and combined spatio-temporal validation.
+A central feature of Future Cities AI is the ability to investigate **why two neighbourhoods differ**, rather than simply comparing their final vulnerability scores.
 
----
+The Urban Attribute Intelligence module builds ward-level profiles across multiple dimensions.
 
-## Completed Development Stages
+### Urban morphology
 
-### Stage 1A — Land-Cover Zonal Aggregation
-- Upgraded ESA WorldCover 2021 extraction from 7-point subsampling to exact strip-windowed (`1024`-row) H3 polygon pixel histograms (`3.04 s` across `4,752` `r8` cells; exact match to direct H3-union raster mask across `43,126,045` pixels).
-- Separated `tree_cover_fraction` from cropland, grassland, and shrubland across cooling, sensitivity, biometeorology, and indoor overheating calculations while preserving legacy `green_cover_fraction`.
-- Added valid-pixel coverage diagnostics (`land_cover_valid_pixel_fraction`, `< 50%` marked `unavailable=True`).
+- Building footprint coverage, where available.
+- Built-up land-cover fraction.
+- Road-length density.
+- Street-intersection density.
 
-### Stage 1B — Landsat LST Extraction Pipeline
-- Implemented `backend/app/services/urban_lst.py`, CLI `backend/scripts/prepare_bengaluru_landsat_lst.py`, and offline unit tests `backend/tests/test_urban_lst.py`.
-- Implemented STAC pagination, Planetary Computer SAS token caching & 401/403 retry, official USGS `ST_B10` scaling, `QA_PIXEL` / `QA_RADSAT` (Bit 11 terrain occlusion) / `ST_QA` / `ST_CDIST` masking, terrestrial baseline gating, and atomic resumable per-scene caching under `backend/data/cache/lst/bengaluru/`.
+### Natural environment
 
-### Stage 1C — Two-Scene Pilot & Full 2021–2025 Harvest
-- Validated end-to-end COG streaming, quality gating, and resumability on a controlled two-scene pilot (`LC08_..._20240427_02_T1` & `LC09_..._20240505_02_T1`), then harvested all remaining eligible scenes (`37` discovered, **`19` accepted**, `18` rejected `< 60%` terrestrial coverage, **`0` failures**).
-- Produced **`79,997` observations** across **`4,738` unique H3 `r8` cells** (`79,535` terrestrial observations across `4,702` cells + `462` water-heavy observations across `36` cells; `0` duplicates, `0` non-finite values; `153.41 MB` gitignored cache).
+- Tree-cover fraction.
+- Surface-water fraction.
+- Bare-land fraction.
+- Cropland and other land-cover fractions.
 
-### Stage 2A — Feature Engineering & Validation Design
-- Audited dataset integrity, exact H3 join coverage (`100%` WorldCover 2021, `99.98%` WorldPop 2020, `0%` local DEM/OSM), variance decomposition (`59.2%` between-cell spatial variance ceiling vs. `40.8%` within-cell temporal variability), and spatial grouping (`H3 parent r5`: `22` groups, ~`20%` fold balance).
-- Designed the 8-feature allowlist, forbidden-column leakage guards, inductive training-only scene baselines, and spatial/temporal/spatio-temporal evaluation protocol.
+### Terrain and population
 
-### Stage 2B — Initial Baseline Modelling
-- Implemented `urban_lst_features.py`, `prepare_bengaluru_lst_features.py`, `train_bengaluru_lst_model.py`, and `test_urban_lst_ml.py`.
-- Evaluated Zero-anomaly, Ridge (`RidgeCV`, 5 alphas), and fixed CatBoost (`depth=6, iterations=500, lr=0.05, l2=5`) across stored/inductive `r5`, 2-ring buffered `r5` (`min dist = 2.411 km`), `r6`, LOYO temporal, 2025 forward, combined 2025 spatio-temporal, and water-heavy OOD stress tests.
-- Confirmed strong signal over Zero (`RMSE 2.25 °C` vs `2.81 °C` on buffered spatial `r5`), but revealed mild spatial overfitting in untuned `depth=6` CatBoost on buffered spatial and combined 2025 splits.
+- Elevation.
+- Terrain slope.
+- Population density.
+- Population exposure context.
 
-### Stage 2C — Systematic Nested Hyperparameter Optimisation
-- Implemented `tune_bengaluru_lst_models.py` and `test_urban_lst_stage2c.py`.
-- Evaluated **`136` Ridge candidates** (`17` log-spaced alphas `1e-4..1e4` × `8` preprocessing variants) and **`30` seeded random CatBoost candidates** (+ `10` narrowed Round-2 candidates on `2021–2024` inner CV) using strict nested 5-outer × 3-inner `h3_parent_r5` spatial CV with inner-only early stopping (`50` rounds) and zero `2025` observations in tuning.
-- **Verified Stage 2C Benchmarks** (`79,535` terrestrial obs, `4,702` H3 `r8` cells, `19` scenes, `8` core features):
+### Thermal context
 
-| Evaluation | Zero RMSE | Ridge RMSE (`R²`) | CatBoost RMSE (`R²`) | Fold RMSE Std (Ridge / CB) |
-|---|---:|---:|---:|---:|
-| **Buffered spatial `r5` (inductive, 2-ring, `2.41 km` min gap)** | `2.8149 °C` | **`2.2530 °C`** (`0.3574`) | **`2.2390 °C`** (`0.3654`) | `±0.1960` / `±0.1901 °C` |
-| **Combined 2025 spatio-temporal (`2021–2024` → `2025`, unseen `r5`)** | `2.3928 °C` | **`2.1798 °C`** (`0.1688`) | **`2.1656 °C`** (`0.1796`) | `±0.1815` / `±0.1505 °C` |
+- Landsat daytime scene-relative ΔLST.
+- VIIRS daytime LST.
+- VIIRS nighttime LST.
+- Day-night surface-temperature differences.
 
-- **Key finding:** Regularising CatBoost (`depth=5`, `l2_leaf_reg=10`, early-stopped at `130` trees instead of `500`) fixed its Stage 2B overfitting (`-0.0368 °C` on Combined 2025), but **Ridge and CatBoost are effectively tied**: the `0.014 °C` pooled RMSE difference is ~10–14× smaller than fold-to-fold standard deviation (`±0.15–0.19 °C`), fold wins are split (`3/5` Ridge buffered, `3/5` CatBoost combined 2025), and Ridge retains slightly higher within-scene Spearman correlation (`0.594` vs `0.587` buffered; `0.480` vs `0.471` combined 2025). **The current 8-feature representation—not model architecture or hyperparameters—is the primary bottleneck.**
+### Vulnerability and accessibility
+
+- Heat hazard.
+- Population exposure.
+- Heat sensitivity.
+- Adaptive-capacity deficit.
+- Green/blue cooling context.
+- Walking-network and amenity accessibility.
+
+The ward comparison experience allows users to inspect differences in these attributes, including their values, units, source vintages, and relative differences.
 
 ---
 
-## Scientific Integrity & Current Limitations
+## 6. Vulnerability & Adaptation Priority
 
-1. **LST is not air temperature:** Landsat `ST_B10` measures daytime (~10:40 AM IST) radiometric surface skin temperature, not 2m air temperature, UTCI, or human thermal comfort.
-2. **Scene-relative anomalies are not cross-date absolute comparisons:** `delta_lst_median_c` removes synoptic baseline swings (`34.9–48.3 °C` across scenes) and cannot be interpreted directly as absolute temperatures across dates.
-3. **Observational associations are not causal estimates:** Model weights/predictions reflect spatial correlations in Bengaluru and do not establish causal cooling effects of urban interventions.
-4. **Native vs. resampled thermal resolution:** Landsat TIRS native resolution is ~100m (resampled to 30m); H3 `r8` cells represent ~75 area-equivalent 100m footprints, not 830 independent thermal measurements.
-5. **WorldCover & WorldPop temporal limitations:** Static `2021` ESA WorldCover and `2020` WorldPop features do not capture 2022–2025 peripheral urban conversion, contributing to lower `2025` forward generalisation (`R² ≈ 0.17–0.18`).
-6. **OSM completeness & historical coverage:** OpenStreetMap data reflects a current snapshot with uneven peripheral coverage and is not yet cached offline for Bengaluru ML training.
-7. **Not yet ready for production ML deployment:** Neither Ridge nor CatBoost has demonstrated sufficiently strong out-of-space/out-of-time (`2025`) generalisation on the 8-feature set to integrate ML LST predictions into user-facing vulnerability scores.
-8. **Unmodelled physical processes:** The 8 static features omit topography (elevation/slope), building height/urban canyon geometry, surface albedo/emissivity, and scene-matched vegetation/moisture state (`40.8%` of terrestrial variance is within-cell scene-to-scene variability).
+The platform implements a multi-dimensional vulnerability and adaptation-priority framework.
+
+The Stage 7 composite uses four components:
+
+| Component | Meaning |
+|---|---|
+| H — Heat Hazard | Climate-related heat hazard context |
+| E — Exposure | Population exposure |
+| S — Sensitivity | Population and environmental sensitivity |
+| A — Adaptive Capacity Deficit | Deficit in cooling and accessibility capacity |
+
+The existing composite uses equal weighting:
+
+```text
+Adaptation Priority Index = 0.25H + 0.25E + 0.25S + 0.25A
+```
+
+The framework is designed to distinguish between the presence of a hazard and the ability of a neighbourhood to cope with it.
+
+### Important interpretation
+
+- Heat hazard, vulnerability context, and adaptation priority are distinct concepts.
+- Categories use fixed absolute score bands rather than percentile rankings.
+- Rank #1 represents the highest adaptation priority.
+- Missing and partially available evidence is surfaced explicitly.
+- A high score is a screening indicator, not a validated prediction of future health impacts.
 
 ---
 
-## Upcoming Roadmap — Stage 3 (Planned, Not Yet Implemented)
+## 7. Spatial Heat Intelligence
 
-1. **Stage 3A — Feature-source feasibility audit:** Audit availability, resolution, temporal alignment, and licensing of candidate physical features for Bengaluru.
-2. **Scene-matched Landsat optical indices:** Extract per-scene NDVI, NDBI, and NDWI/albedo proxies directly from the same Landsat 8/9 C2 L2 scenes to capture phenology, moisture, and 2021–2025 land-use change.
-3. **Copernicus DEM terrain features:** Cache local 30m Copernicus DEM GLO-30 over Bengaluru and compute zonal elevation, slope, and topographic position per H3 `r8` cell.
-4. **Urban morphology from OSM:** Persist Bengaluru OSM building/road morphology caches and evaluate temporal-mismatch risks explicitly.
-5. **Controlled feature ablations:** Evaluate each feature group incrementally under identical buffered spatial `r5` and combined 2025 spatio-temporal nested CV.
-6. **Model interpretation & evaluation:** Run SHAP and residual diagnostics only after achieving meaningful out-of-sample generalisation gains.
+The platform goes beyond visualising heat maps by examining spatial relationships between wards.
+
+### Global Moran's I
+
+Global spatial autocorrelation is used to investigate whether similar heat values tend to cluster geographically.
+
+The analysis includes:
+
+- Moran's I.
+- Z-scores.
+- Permutation p-values.
+- Benjamini-Hochberg FDR-adjusted q-values.
+- Sample sizes.
+
+### Local Indicators of Spatial Association (LISA)
+
+Local spatial analysis classifies wards into:
+
+| Cluster | Interpretation |
+|---|---|
+| High–High (HH) | High-value ward surrounded by high-value neighbours |
+| Low–Low (LL) | Low-value ward surrounded by low-value neighbours |
+| High–Low (HL) | High-value ward surrounded by low-value neighbours |
+| Low–High (LH) | Low-value ward surrounded by high-value neighbours |
+| Not Significant (NS) | No statistically significant local association |
+
+Separate daytime and nighttime VIIRS LST analyses are available through an interactive 369-ward choropleth.
+
+### Spatially robust attribute analysis
+
+The platform also investigates relationships between urban attributes and surface temperature using:
+
+- Pearson correlation.
+- Spearman rank correlation.
+- Urban/peri-urban stratification.
+- Spatial block bootstrap confidence intervals.
+- Multiple-testing correction.
+- Raw and trimmed correlation estimates.
+
+These methods help account for spatial dependence and heterogeneous urban contexts.
+
+They remain observational analyses and do not establish causal cooling effects.
 
 ---
 
-## Repository Layout
+## 8. Adaptation Intervention Intelligence
+
+The intervention-screening module evaluates potential adaptation options using ward-level context.
+
+It currently supports ten intervention types and distinguishes between:
+
+- **Suitability:** How well an intervention aligns with the available ward evidence.
+- **Confidence:** How strongly the available evidence supports the screening result.
+- **Feasibility:** A preliminary assessment of implementation constraints.
+
+The module is intended to help users identify interventions for further investigation.
+
+It does not currently estimate validated intervention-specific cooling effects, avoided mortality, implementation costs, or financial returns.
+
+---
+
+## 9. PostGIS Spatial Intelligence
+
+The PostGIS implementation adds a persistent, indexed spatial foundation.
+
+### Implemented capabilities
+
+- Administrative geometry storage.
+- H3 geometry storage.
+- GiST spatial indexes.
+- Point-in-polygon resolution.
+- PostGIS/Python resolver parity.
+- Infrastructure point storage.
+- Radius-based facility searches.
+- Nearest-facility queries.
+- Administrative-area infrastructure summaries.
+
+The infrastructure inventory contains 5,861 deduplicated park, healthcare, and monitoring-station records.
+
+Proximity APIs use geodesic straight-line distance. Walking-network accessibility remains a separate NetworkX-based capability.
+
+---
+
+## 10. Climate Advisor
+
+Future Cities AI includes a Gemini-first Retrieval-Augmented Generation (RAG) climate Advisor.
+
+The Advisor combines:
+
+- Structured ward and H3 evidence.
+- Curated climate policy and research material.
+- Local embedding-based retrieval.
+- Hybrid lexical/vector reranking.
+- Contextual LLM synthesis.
+
+The objective is to make the platform's underlying geospatial evidence easier to interrogate.
+
+The Advisor is designed to preserve scientific qualifications, identify insufficient evidence, and avoid presenting correlations as causal explanations.
+
+---
+
+## 11. Offline Machine Learning Research
+
+An offline ML pipeline was developed to investigate whether urban environmental attributes can explain spatial variation in Landsat daytime surface-temperature anomalies.
+
+### Models
+
+- Ridge Regression.
+- CatBoost Regressor.
+
+### Feature set
+
+Eight core features:
+
+- Tree-cover fraction.
+- Built-up fraction.
+- Cropland fraction.
+- Grassland fraction.
+- Shrubland fraction.
+- Bare-land fraction.
+- Water fraction.
+- Log-transformed population density.
+
+### Validation
+
+The evaluation framework includes:
+
+- Spatially grouped H3 parent-r5 cross-validation.
+- Buffered spatial validation.
+- Combined 2025 spatio-temporal holdout.
+- Nested hyperparameter optimisation.
+
+### Selected results
+
+| Evaluation | Zero Baseline RMSE | Ridge RMSE | CatBoost RMSE |
+|---|---:|---:|---:|
+| Buffered spatial r5 | 2.8149°C | 2.2530°C | 2.2390°C |
+| Combined 2025 spatio-temporal | 2.3928°C | 2.1798°C | 2.1656°C |
+
+Ridge and CatBoost are effectively tied, and the out-of-time performance remains modest.
+
+**The ML pipeline is research-only and is not integrated into production vulnerability or heat-scoring APIs.**
+
+This distinction is important: the platform does not claim to have a validated neighbourhood-scale predictive heat model.
+
+---
+
+## 12. Development Roadmap & Implementation Status
+
+| Stage | Scope | Status |
+|---|---|---|
+| 1 | H3 grid, environmental aggregation, Landsat LST pipeline | Complete |
+| 2 | ML feature engineering, spatial validation, model optimisation | Complete — offline research |
+| 3 | Walking-network accessibility and amenity analysis | Complete |
+| 4 | Climate Advisor and RAG foundation | Complete |
+| 5 | Map and geospatial UX improvements | Complete |
+| 6 | GBA wards, corporations, and administrative integration | Complete |
+| 7 | Vulnerability and adaptation-priority framework | Complete |
+| 8 | Adaptation intervention intelligence | Complete |
+| 9 | Advisor integration with structured evidence | Complete |
+| 10 | Performance and production-readiness improvements | Complete |
+| 12 | Metropolitan geographies, air-quality context, and integrated adaptation intelligence | Complete |
+| 13 | VIIRS historical heat intelligence | Complete |
+| 14 | PostGIS spatial intelligence | Complete |
+| 15 | Urban attribute intelligence and ward comparison | Complete |
+| 16 | Spatial autocorrelation, LISA, and spatially robust analysis | Complete |
+| 17 | Data integrity, ranking validation, and product-quality audit | Complete |
+
+### Latest verification
+
+The Stage 15–17 audit reported:
+
+- Backend regression tests: **69/69 passed**.
+- Frontend tests: **93/93 passed**.
+- Next.js production build: **Passed**.
+- Ward dossier and comparison consistency checks: **23/23 rows matched** in the audited ward pair.
+- WorldPop aggregation checks: **7 wards audited**, with matching manual and API values.
+- Browser QA: Ward dossier, ward comparison, and GBA LISA choropleth verified.
+- No browser console errors or failed HTTP requests in the reported QA run.
+
+---
+
+## 13. Scientific Limitations & Responsible Interpretation
+
+Scientific transparency is a core design principle of this project.
+
+The following distinctions are important when interpreting its outputs:
+
+1. **Land-surface temperature is not air temperature.** Landsat and VIIRS measure radiometric surface temperature, not 2m air temperature or UTCI.
+2. **Scene-relative anomalies are not absolute temperatures.** Landsat Track B ΔLST is calculated relative to the scene's Bengaluru terrestrial median.
+3. **Climate projections are not deterministic forecasts.** CMIP6 data represents regional scenario-based climate information.
+4. **H3 does not increase source resolution.** Spatially assigning coarse datasets to H3 cells does not create additional observations.
+5. **Satellite observations are not independent at H3 resolution.** Multiple H3 cells may share the same native VIIRS pixel.
+6. **Small administrative areas require caution.** Wards smaller than source pixels are affected by spatial-support limitations.
+7. **Correlation does not imply causation.** Spatial correlations and LISA classifications do not prove that changing an urban attribute will produce a specified temperature reduction.
+8. **WorldCover built-up fraction is not detailed building morphology.** It does not provide building height, volume, or construction material.
+9. **Population data has a source vintage.** WorldPop 2020 should not be interpreted as a current population estimate.
+10. **CAMS is not street-level monitoring.** Regional modelled air-quality values are not equivalent to official monitoring-station observations.
+11. **Accessibility is a proxy.** Facility proximity does not fully capture adaptive capacity or access to services.
+12. **Intervention screening is not engineering validation.** No unsupported cooling, mortality, or financial-impact estimates are produced.
+
+---
+
+## 14. Current Limitations & Future Directions
+
+Potential next development areas include:
+
+- Improving the urban morphology feature set with richer building-height and building-footprint data.
+- Incorporating scene-matched Landsat optical indices such as NDVI, NDBI, and NDWI.
+- Expanding temporal coverage of land-cover and population datasets.
+- Improving out-of-space and out-of-time ML generalisation.
+- Investigating more detailed urban heat mechanisms.
+- Integrating additional validated flood, water-stress, and environmental-risk datasets.
+- Developing more rigorous intervention-impact estimation frameworks.
+- Extending the platform to additional cities.
+- Building decision-oriented workflows for municipal and infrastructure stakeholders.
+
+The immediate product priority is to strengthen evidence-led ward comparisons and demonstrate how differences in urban form, environmental conditions, thermal patterns, and population exposure translate into different adaptation priorities.
+
+---
+
+## 15. Repository Structure
 
 ```text
 future-cities-ai/
-├── README.md                              # Project overview, pipeline, stages, benchmarks, roadmap
-├── PROJECT_CONTEXT.md                     # Portable architecture & scientific context for coding agents
-├── IMPLEMENTATION_STATUS.md               # Current handover: metrics, artefacts, tests, next task
-├── AGENTS.md                              # Agent workflow & scientific integrity rules
-├── frontend/                              # Next.js 16 + React + TypeScript + Mapbox GL JS
+│
+├── README.md
+├── PROJECT_CONTEXT.md
+├── IMPLEMENTATION_STATUS.md
+├── AGENTS.md
+├── docker-compose.yml
+│
+├── frontend/
+│   ├── app/
+│   ├── components/
+│   └── lib/
+│
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                        # FastAPI application & router registration
-│   │   ├── api/routes/                    # Thin HTTP route controllers
-│   │   ├── db/                            # Optional PostgreSQL/PostGIS SQLAlchemy models
-│   │   ├── models/schemas.py              # Pydantic request/response contracts
+│   │   ├── main.py
+│   │   ├── api/
+│   │   │   └── routes/
+│   │   ├── db/
+│   │   ├── models/
 │   │   └── services/
-│   │       ├── urban_grid.py              # Canonical Bengaluru H3 grid
-│   │       ├── urban_environment.py       # Stage 1A: 10m WorldCover zonal + WorldPop 2020
-│   │       ├── urban_lst.py               # Stage 1B: Landsat C2 L2 ST_B10 windowed COG pipeline
-│   │       ├── urban_lst_features.py      # Stage 2B: ML feature join & allowlist validator
-│   │       ├── urban_vulnerability.py     # IPCC indices, UTCI biometeorology, Living-Room RC model
-│   │       ├── urban_intelligence.py      # Unified H3 feature join
-│   │       ├── urban_climate.py           # WorldClim CMIP6 future climate sampling
-│   │       ├── urban_network.py           # OSMnx walking graph & amenity proximity
-│   │       ├── urban_weather.py           # Live 15-min Open-Meteo hyper-local nowcast
-│   │       └── advisor_engine.py / llm_client.py / rag_*.py
+│   │
+│   ├── data/
+│   │   ├── cache/
+│   │   ├── deployment/
+│   │   └── boundaries/
+│   │
 │   ├── scripts/
-│   │   ├── prepare_bengaluru_landsat_lst.py   # Stage 1B/1C Landsat ST_B10 harvest CLI
-│   │   ├── prepare_bengaluru_lst_features.py  # Stage 2B ML feature dataset builder CLI
-│   │   ├── train_bengaluru_lst_model.py       # Stage 2B baseline training & validation CLI
-│   │   ├── tune_bengaluru_lst_models.py       # Stage 2C strict nested HPO CLI
-│   │   └── prepare_worldpop_bengaluru.py      # WorldPop 2020 clip utility
-│   └── tests/                             # Offline unit & API test suites
-└── docs/                                  # Historical design & vision notes
+│   └── tests/
+│
+└── docs/
+    └── stage-specific implementation and audit reports
 ```
+
+Large raw satellite downloads and local caches are generally excluded from version control. Packaged deployment assets are maintained separately.
 
 ---
 
-## Quick Start & Testing
+## 16. Getting Started
 
-### Backend (FastAPI)
+### Prerequisites
+
+- Python 3.12
+- Node.js and npm
+- PostgreSQL 16 / PostGIS 3.4 (optional, depending on the features being used)
+- Git
+
+### Clone the repository
+
+```bash
+git clone <YOUR_REPOSITORY_URL>
+cd future-cities-ai
+```
+
+### Backend setup
 
 ```powershell
 cd backend
+
 python -m venv .venv
 .\.venv\Scripts\activate
+
 pip install -r requirements.txt
-# Optional ML experimentation dependencies (Stage 2B/2C):
-pip install scikit-learn catboost
+
 copy .env.example .env
+
 uvicorn app.main:app --reload
 ```
 
-### Frontend (Next.js)
+The API should be available at:
 
-```powershell
+```text
+http://localhost:8000
+```
+
+FastAPI documentation:
+
+```text
+http://localhost:8000/docs
+```
+
+### Frontend setup
+
+Open a separate terminal:
+
+```bash
 cd frontend
+
 npm install
 npm run dev
 ```
 
-### Offline Tests (From Repository Root)
+The frontend should be available at:
+
+```text
+http://localhost:3000
+```
+
+### Optional PostGIS setup
+
+From the repository root:
+
+```bash
+docker compose up -d
+```
+
+Refer to `.env.example` and the repository configuration for database connection settings.
+
+### Testing
+
+Backend tests:
 
 ```powershell
-# Stage 1B + Stage 2B + Stage 2C offline LST & ML tests
-.\backend\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -p "test_urban_lst*.py" -v
-
-# Bengaluru H3 pilot & population tests
-.\backend\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -p "test_urban_environment.py" -v
-.\backend\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -p "test_urban_vulnerability.py" -v
-.\backend\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -p "test_population_data.py" -v
+cd backend
+python -m unittest discover -s tests -v
 ```
+
+Frontend tests:
+
+```bash
+cd frontend
+npm test
+```
+
+Use the repository's configured test scripts if the test command differs.
+
+**Note:** Some features depend on packaged data assets, optional database services, or external API credentials. Check the relevant configuration and data setup instructions before running the full application.
+
+---
+
+## 17. Project Philosophy
+
+Future Cities AI is built around three principles:
+
+**1. Spatial context matters.**  
+Climate risk is not uniform across a city. Neighbourhood morphology, land cover, population distribution, and infrastructure influence how environmental conditions vary.
+
+**2. Explainability matters as much as prediction.**  
+A useful climate intelligence platform should explain the attributes and evidence behind a result, not simply display a score.
+
+**3. Scientific integrity matters.**  
+Data resolution, source vintage, uncertainty, missingness, and methodological limitations must remain visible throughout the analytical pipeline.
+
+The long-term vision is to build a scalable geospatial intelligence platform that helps cities and infrastructure stakeholders move from fragmented environmental data towards more informed, evidence-based climate adaptation decisions.
+
+---
+
+**Future Cities AI**  
+*Mapping urban climate vulnerability. Understanding why places differ. Supporting better adaptation decisions.*
