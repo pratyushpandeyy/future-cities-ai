@@ -7,6 +7,8 @@ import ClimateAdvisorPanel, {
 } from "@/components/advisor/ClimateAdvisorPanel";
 import ScenarioSelectors from "@/components/scenario/ScenarioSelectors";
 import MapboxView, { type SyncedMapView } from "@/components/MapboxView";
+import WardComparisonPanel from "@/components/compare/WardComparisonPanel";
+import ThreeWardShowcasePanel from "@/components/compare/ThreeWardShowcasePanel";
 import {
   buildAdvisorScenarioKey,
   resolveClimateModelParam,
@@ -54,6 +56,70 @@ function ScenarioControlRow({
 }
 
 export default function CompareWorkspace() {
+  const [compareMode, setCompareMode] = useState<"scenarios" | "wards" | "showcase" | null>(null);
+  const [wardA, setWardA] = useState<string>("central_033");
+  const [wardB, setWardB] = useState<string>("east_010");
+
+  // Hydrate mode & ward selections from URL on mount and browser back/forward (popstate)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      const rawMode = params.get("mode");
+      const nextMode =
+        rawMode === "wards" ? "wards" : rawMode === "showcase" ? "showcase" : "scenarios";
+      setCompareMode(nextMode);
+      const wa = params.get("wardA");
+      const wb = params.get("wardB");
+      if (wa) setWardA(wa);
+      if (wb) {
+        setWardB(wb);
+      } else if (wa) {
+        setWardB(wa === "east_010" ? "central_033" : "east_010");
+      }
+    };
+    syncFromUrl();
+    window.addEventListener("popstate", syncFromUrl);
+    return () => window.removeEventListener("popstate", syncFromUrl);
+  }, []);
+
+  const handleModeChange = useCallback(
+    (nextMode: "scenarios" | "wards" | "showcase") => {
+      setCompareMode(nextMode);
+      if (typeof window === "undefined") return;
+      const params = new URLSearchParams(window.location.search);
+      if (nextMode === "wards") {
+        params.set("mode", "wards");
+        params.set("wardA", wardA);
+        params.set("wardB", wardB);
+      } else if (nextMode === "showcase") {
+        params.set("mode", "showcase");
+        params.delete("wardA");
+        params.delete("wardB");
+      } else {
+        params.delete("mode");
+        params.delete("wardA");
+        params.delete("wardB");
+      }
+      const qs = params.toString();
+      const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
+      window.history.pushState(window.history.state, "", nextUrl);
+    },
+    [wardA, wardB],
+  );
+
+  const handleWardsChange = useCallback((nextA: string, nextB: string) => {
+    setWardA(nextA);
+    setWardB(nextB);
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("mode", "wards");
+    params.set("wardA", nextA);
+    params.set("wardB", nextB);
+    const nextUrl = `${window.location.pathname}?${params.toString()}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }, []);
+
   const [scenarioA, setScenarioA] = useState<Cmip6ScenarioSelection>({
     ssp: "ssp126",
     model: "ensemble_median",
@@ -90,8 +156,9 @@ export default function CompareWorkspace() {
     setSyncedView(view);
   }, []);
 
-  // Load canonical Bengaluru H3 r8 polygon grid once (4,752 cells, cached 30m)
+  // Load canonical Bengaluru H3 r8 polygon grid once ONLY when CMIP6 Scenarios mode is active
   useEffect(() => {
+    if (compareMode !== "scenarios") return;
     let cancelled = false;
     const requestOptions =
       gridRetryToken > 0 ? { bypassCache: true } : undefined;
@@ -123,10 +190,11 @@ export default function CompareWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [gridRetryToken]);
+  }, [compareMode, gridRetryToken]);
 
-  // Load Scenario A full-grid CMIP6 projections (H3 r8, all 4,752 cells)
+  // Load Scenario A full-grid CMIP6 projections ONLY when CMIP6 Scenarios mode is active
   useEffect(() => {
+    if (compareMode !== "scenarios") return;
     let cancelled = false;
     const requestOptions =
       retryTokenA > 0 ? { bypassCache: true } : undefined;
@@ -171,10 +239,11 @@ export default function CompareWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [scenarioA, retryTokenA]);
+  }, [compareMode, scenarioA, retryTokenA]);
 
-  // Load Scenario B full-grid CMIP6 projections (H3 r8, all 4,752 cells)
+  // Load Scenario B full-grid CMIP6 projections ONLY when CMIP6 Scenarios mode is active
   useEffect(() => {
+    if (compareMode !== "scenarios") return;
     let cancelled = false;
     const requestOptions =
       retryTokenB > 0 ? { bypassCache: true } : undefined;
@@ -219,7 +288,7 @@ export default function CompareWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [scenarioB, retryTokenB]);
+  }, [compareMode, scenarioB, retryTokenB]);
 
   const cellA =
     climateA?.cell_features.find((c) => c.h3_cell_id === selectedCellId) ??
@@ -272,19 +341,85 @@ export default function CompareWorkspace() {
   );
 
   return (
-    <main className="flex h-[calc(100vh-3.5rem)] flex-col bg-[#090E16]">
-      {/* Quantitative Scenario Delta Strip */}
+    <main className="flex min-h-[calc(100vh-3.5rem)] flex-col bg-[#090E16]">
+      {/* Mode Switcher + Quantitative Scenario Delta Strip */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 bg-[#0B111A] px-4 py-2.5 text-xs">
-        <div>
-          <span className="font-medium text-slate-100">
-            Side-by-Side CMIP6 Macro-Climate Comparison
-          </span>
-          <span className="ml-2 text-slate-400">
-            WorldClim v2.1 (2.5 arc-min ≈ 4.5 km native) · Synchronized viewports
-          </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div
+            className="inline-flex rounded-md border border-slate-800 bg-[#0F1622] p-0.5"
+            role="group"
+            aria-label="Comparison mode"
+          >
+            <button
+              type="button"
+              onClick={() => handleModeChange("scenarios")}
+              aria-pressed={compareMode === "scenarios"}
+              className={`rounded px-2.5 py-1 font-mono text-[11px] transition ${
+                compareMode === "scenarios"
+                  ? "bg-sky-600/30 text-sky-100"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              CMIP6 Scenarios
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeChange("wards")}
+              aria-pressed={compareMode === "wards"}
+              className={`rounded px-2.5 py-1 font-mono text-[11px] transition ${
+                compareMode === "wards"
+                  ? "bg-sky-600/30 text-sky-100"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              GBA Ward Comparison
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeChange("showcase")}
+              aria-pressed={compareMode === "showcase"}
+              className={`rounded px-2.5 py-1 font-mono text-[11px] transition ${
+                compareMode === "showcase"
+                  ? "bg-emerald-600/30 text-emerald-100"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              3-Ward Showcase
+            </button>
+          </div>
+
+          {compareMode === "scenarios" ? (
+            <div>
+              <span className="font-medium text-slate-100">
+                Side-by-Side CMIP6 Macro-Climate Comparison
+              </span>
+              <span className="ml-2 text-slate-400">
+                WorldClim v2.1 (2.5 arc-min ≈ 4.5 km native) · Synchronized viewports
+              </span>
+            </div>
+          ) : compareMode === "showcase" ? (
+            <div>
+              <span className="font-medium text-slate-100">
+                Three-Ward Product Demonstration
+              </span>
+              <span className="ml-2 text-slate-400">
+                Dharmaraya Swamy Temple Ward · Sadashiva Nagara · Basavanapura
+              </span>
+            </div>
+          ) : (
+            <div>
+              <span className="font-medium text-slate-100">
+                GBA Ward-to-Ward Physical &amp; Thermal Comparison
+              </span>
+              <span className="ml-2 text-slate-400">
+                Compare urban form, land cover, terrain, population, historical heat &amp; vulnerability
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-5 font-mono text-xs tabular-nums">
+        {compareMode === "scenarios" ? (
+          <div className="flex flex-wrap items-center gap-5 font-mono text-xs tabular-nums">
           <span>
             <span className="text-slate-500">ΔTmax (B−A): </span>
             <span className="font-semibold text-amber-300">
@@ -323,8 +458,27 @@ export default function CompareWorkspace() {
             {advisorOpen ? "Hide Advisor" : "Interpret Scenarios"}
           </button>
         </div>
+        ) : null}
       </div>
 
+      {compareMode === null ? (
+        <div className="flex flex-1 items-center justify-center px-4 py-12 text-xs text-slate-400">
+          Initializing comparison workspace...
+        </div>
+      ) : compareMode === "showcase" ? (
+        <div className="flex-1 overflow-y-auto">
+          <ThreeWardShowcasePanel />
+        </div>
+      ) : compareMode === "wards" ? (
+        <div className="flex-1 overflow-y-auto">
+          <WardComparisonPanel
+            wardA={wardA}
+            wardB={wardB}
+            onChangeWards={handleWardsChange}
+          />
+        </div>
+      ) : (
+        <div className="flex h-[calc(100vh-6.75rem)] flex-col">
       {/* Collapsible Scenario Comparison Advisor Drawer */}
       {advisorOpen ? (
         <div className="max-h-[45vh] overflow-y-auto border-b border-slate-800 bg-[#0D131E] px-4 py-3.5">
@@ -491,6 +645,8 @@ export default function CompareWorkspace() {
           </div>
         </div>
       </div>
+        </div>
+      )}
     </main>
   );
 }

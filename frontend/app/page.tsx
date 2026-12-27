@@ -144,6 +144,13 @@ export default function OverviewPage() {
             Inspect Cell Dossier
           </Link>
           <Link
+            href="/compare?mode=showcase"
+            className="inline-flex items-center gap-2 rounded border border-emerald-500/40 bg-emerald-950/30 px-4 py-2.5 text-xs font-medium text-emerald-200 transition-colors hover:border-emerald-400 hover:text-white"
+          >
+            <GitCompare size={14} />
+            3-Ward Product Demo
+          </Link>
+          <Link
             href="/compare"
             className="inline-flex items-center gap-2 rounded border border-slate-800 px-4 py-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-600 hover:text-white"
           >

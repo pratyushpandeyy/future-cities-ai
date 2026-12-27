@@ -21,6 +21,7 @@ import {
   fetchUrbanWardDetail,
   fetchWardInterventions,
   formatWalkDistanceMeters,
+  isIntentionalAbortError,
   type AggregatedMetricValue,
   type UrbanWardDetailResponse,
   type WardAdaptationPriorityDetailResponse,
@@ -29,6 +30,11 @@ import {
 } from "@/lib/api";
 import WardAdaptationPrioritySection from "@/components/explore/WardAdaptationPrioritySection";
 import WardInterventionsSection from "@/components/explore/WardInterventionsSection";
+import MultiHazardContextSection from "@/components/explore/MultiHazardContextSection";
+import HistoricalDayNightHeatSection from "@/components/explore/HistoricalDayNightHeatSection";
+import EvidenceQualityStrip from "@/components/explore/EvidenceQualityStrip";
+import WardAttributeProfileSection from "@/components/neighbourhood/WardAttributeProfileSection";
+import WardAdaptationDecisionSection from "@/components/neighbourhood/WardAdaptationDecisionSection";
 
 interface WardDossierViewProps {
   wardUid: string;
@@ -129,27 +135,34 @@ export default function WardDossierView({ wardUid }: WardDossierViewProps) {
   // Fetch active-scenario ward detail
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
 
-    fetchUrbanWardDetail(wardUid, {
-      year: scenario.year,
-      scenario: scenario.ssp,
-      model: resolveClimateModelParam(scenario.model),
-      month: scenario.month,
-    })
+    fetchUrbanWardDetail(
+      wardUid,
+      {
+        year: scenario.year,
+        scenario: scenario.ssp,
+        model: resolveClimateModelParam(scenario.model),
+        month: scenario.month,
+      },
+      {
+        ...(retryCount > 0 ? { bypassCache: true } : {}),
+        signal: controller.signal,
+      },
+    )
       .then((resp) => {
         if (!cancelled) {
           setDetail(resp);
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setDetail(null);
-          setError(
-            err instanceof Error ? err.message : "Failed to load GBA ward dossier.",
-          );
-        }
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setDetail(null);
+        setError(
+          err instanceof Error ? err.message : "Failed to load GBA ward dossier.",
+        );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -157,78 +170,75 @@ export default function WardDossierView({ wardUid }: WardDossierViewProps) {
 
     return () => {
       cancelled = true;
-    };
-  }, [wardUid, scenario, retryCount]);
-
-  // Fetch Stage 8 Intervention Intelligence for this ward
-  useEffect(() => {
-    let cancelled = false;
-    setInterventionsLoading(true);
-    fetchWardInterventions(wardUid, {
-      year: scenario.year,
-      scenario: scenario.ssp,
-      model: resolveClimateModelParam(scenario.model),
-      month: scenario.month,
-    })
-      .then((resp) => {
-        if (!cancelled) setInterventionsData(resp);
-      })
-      .catch(() => {
-        if (!cancelled) setInterventionsData(null);
-      })
-      .finally(() => {
-        if (!cancelled) setInterventionsLoading(false);
-      });
-    return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [wardUid, scenario, retryCount]);
 
   // Fetch Adaptation Priority Index + sensitivity analysis for this ward
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setPriorityLoading(true);
-    fetchAdaptationPriorityWardDetail(wardUid, {
-      year: scenario.year,
-      scenario: scenario.ssp,
-      model: resolveClimateModelParam(scenario.model),
-      month: scenario.month,
-    })
+    fetchAdaptationPriorityWardDetail(
+      wardUid,
+      {
+        year: scenario.year,
+        scenario: scenario.ssp,
+        model: resolveClimateModelParam(scenario.model),
+        month: scenario.month,
+      },
+      {
+        ...(retryCount > 0 ? { bypassCache: true } : {}),
+        signal: controller.signal,
+      },
+    )
       .then((resp) => {
         if (!cancelled) setPriorityDetail(resp);
       })
-      .catch(() => {
-        if (!cancelled) setPriorityDetail(null);
+      .catch((err: unknown) => {
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setPriorityDetail(null);
       })
       .finally(() => {
         if (!cancelled) setPriorityLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [wardUid, scenario, retryCount]);
 
   // Fetch Stage 8 Intervention Intelligence for this ward
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setInterventionsLoading(true);
-    fetchWardInterventions(wardUid, {
-      year: scenario.year,
-      scenario: scenario.ssp,
-      model: resolveClimateModelParam(scenario.model),
-      month: scenario.month,
-    })
+    fetchWardInterventions(
+      wardUid,
+      {
+        year: scenario.year,
+        scenario: scenario.ssp,
+        model: resolveClimateModelParam(scenario.model),
+        month: scenario.month,
+      },
+      {
+        ...(retryCount > 0 ? { bypassCache: true } : {}),
+        signal: controller.signal,
+      },
+    )
       .then((resp) => {
         if (!cancelled) setInterventionsData(resp);
       })
-      .catch(() => {
-        if (!cancelled) setInterventionsData(null);
+      .catch((err: unknown) => {
+        if (cancelled || isIntentionalAbortError(err)) return;
+        setInterventionsData(null);
       })
       .finally(() => {
         if (!cancelled) setInterventionsLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [wardUid, scenario, retryCount]);
 
@@ -397,6 +407,83 @@ export default function WardDossierView({ wardUid }: WardDossierViewProps) {
         <p className="mt-8 text-xs text-slate-400">Loading GBA ward metrics...</p>
       ) : metrics ? (
         <>
+          {/* Evidence Quality & Uncertainty Strip */}
+          <EvidenceQualityStrip
+            evidenceTypes={[
+              "Normative Index",
+              "Projected Climate",
+              "Modelled ML",
+              "Measured Remote Sensing",
+              "Proxy",
+            ]}
+            coverageFraction={Math.min(
+              metrics.track_b_lst.built_up_fraction?.valid_area_coverage_fraction ?? 1,
+              metrics.track_b_lst.predicted_delta_lst_c.valid_area_coverage_fraction,
+              metrics.cmip6.tmax_c.valid_area_coverage_fraction,
+              metrics.vulnerability.composite_vulnerability.valid_area_coverage_fraction,
+              metrics.accessibility.network_accessibility_score.valid_area_coverage_fraction,
+            )}
+            completenessStatus={
+              priorityDetail?.data_completeness ??
+              (metrics.accessibility.accessibility_completeness_status === "partial"
+                ? "partial"
+                : metrics.vulnerability.composite_vulnerability.completeness_status)
+            }
+            categoryCompleteness={[
+              {
+                label: "Physical",
+                status:
+                  metrics.track_b_lst.built_up_fraction?.completeness_status ?? "complete",
+                coverageFraction:
+                  metrics.track_b_lst.built_up_fraction?.valid_area_coverage_fraction ?? 1,
+              },
+              {
+                label: "Thermal",
+                status: metrics.track_b_lst.predicted_delta_lst_c.completeness_status,
+                coverageFraction:
+                  metrics.track_b_lst.predicted_delta_lst_c.valid_area_coverage_fraction,
+              },
+              {
+                label: "Climate",
+                status: metrics.cmip6.tmax_c.completeness_status,
+                coverageFraction: metrics.cmip6.tmax_c.valid_area_coverage_fraction,
+              },
+              {
+                label: "Vulnerability",
+                status: metrics.vulnerability.composite_vulnerability.completeness_status,
+                coverageFraction:
+                  metrics.vulnerability.composite_vulnerability.valid_area_coverage_fraction,
+              },
+              {
+                label: "Accessibility",
+                status: metrics.accessibility.accessibility_completeness_status,
+                coverageFraction:
+                  metrics.accessibility.network_accessibility_score
+                    .valid_area_coverage_fraction,
+                detail: `${metrics.accessibility.complete_cell_count} complete, ${metrics.accessibility.partial_cell_count} partial, ${metrics.accessibility.unavailable_cell_count} unavailable H3 cells`,
+              },
+              {
+                label: "Interventions",
+                status: interventionsData ? "complete" : "partial",
+              },
+            ]}
+            isSmallWard={Boolean(ward?.is_small_ward_sub_h3_r8)}
+            rankingRobustness={
+              priorityDetail?.sensitivity_summary?.ranking_robustness ?? null
+            }
+            p10Rank={priorityDetail?.sensitivity_summary?.p10_rank ?? null}
+            p90Rank={priorityDetail?.sensitivity_summary?.p90_rank ?? null}
+            top20Frequency={
+              priorityDetail?.sensitivity_summary?.top20_frequency ?? null
+            }
+            cmip6TmaxMedian={metrics.cmip6.tmax_c.value}
+            cmip6TmaxMin={metrics.cmip6.tmax_c.ensemble_min ?? null}
+            cmip6TmaxMax={metrics.cmip6.tmax_c.ensemble_max ?? null}
+            cmip6GcmCount={metrics.cmip6.is_ensemble ? 3 : 1}
+            includeTrackBNote={true}
+            variant="full"
+          />
+
           {/* Section 0: Adaptation Priority Index & Sensitivity Analysis */}
           <WardAdaptationPrioritySection
             detail={priorityDetail}
@@ -408,6 +495,20 @@ export default function WardDossierView({ wardUid }: WardDossierViewProps) {
           <WardInterventionsSection
             data={interventionsData}
             loading={interventionsLoading}
+            variant="full"
+          />
+
+          {/* Section 0c: Integrated Heat & Air-Quality Context (Stage 12.8) */}
+          <MultiHazardContextSection
+            wardUid={wardUid}
+            scenario={scenario}
+            variant="full"
+          />
+
+          {/* Section 0d: Historical Day/Night Satellite LST (Stage 13 — NASA VIIRS VNP21A2.002) */}
+          <HistoricalDayNightHeatSection
+            scope="gba_ward"
+            unitId={wardUid}
             variant="full"
           />
 
@@ -461,6 +562,12 @@ export default function WardDossierView({ wardUid }: WardDossierViewProps) {
               temperature.
             </p>
           </section>
+
+          {/* Stage 17: Integrated Adaptation Decision Intelligence */}
+          <WardAdaptationDecisionSection wardUid={wardUid} />
+
+          {/* Stage 15: Ward Physical Attribute Profile (separated from vulnerability scores) */}
+          <WardAttributeProfileSection wardUid={wardUid} />
 
           {/* Section 2: Vulnerability Indices & Population Density Context */}
           <section className="mt-8 border-t border-slate-800/80 pt-6">
