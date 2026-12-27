@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class LocationResult(BaseModel):
@@ -329,10 +329,13 @@ class AdvisorQueryRequest(BaseModel):
     h3_cell_id: str | None = None
     ward_uid: str | None = None
     comparison_ward_uid: str | None = None
+    admin_level: Literal["municipality", "gram_panchayat", "village", "taluk"] | None = None
+    admin_unit_id: str | None = None
+    comparison_admin_unit_id: str | None = None
     neighbourhood: str | None = None
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
-    requested_aggregation: Literal["cell", "ward", "neighbourhood", "city_wide"] = "cell"
+    requested_aggregation: Literal["cell", "ward", "admin_unit", "neighbourhood", "city_wide"] = "cell"
     ssp_scenario: str | None = None
     climate_model: str | None = None
     target_year: int | None = Field(default=None, ge=2021, le=2100)
@@ -813,6 +816,29 @@ class UrbanClimateCellFeatures(BaseModel):
     precipitation_change_pct: UrbanClimateFeatureValue | None = None
 
 
+class UrbanClimateCompactCell(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    h3_cell_id: str
+    centroid_latitude: float
+    centroid_longitude: float
+    future_tmax_c: float | None = None
+    future_tmin_c: float | None = None
+    future_precipitation_mm: float | None = None
+    daytime_heat_exposure: float | None = None
+    nighttime_heat_exposure: float | None = None
+    thermal_range: float | None = None
+    precipitation_exposure: float | None = None
+    precipitation_change_pct: float | None = None
+    tmax_ensemble_min: float | None = None
+    tmax_ensemble_max: float | None = None
+    tmin_ensemble_min: float | None = None
+    tmin_ensemble_max: float | None = None
+    prec_ensemble_min: float | None = None
+    prec_ensemble_max: float | None = None
+    unavailable_metrics: tuple[str, ...] = ()
+
+
 class UrbanClimateResponse(BaseModel):
     location: str
     supported: bool
@@ -830,8 +856,11 @@ class UrbanClimateResponse(BaseModel):
     resolved_climate_period: str | None = None
     climate_sampling_method: str | None = None
     cell_count: int
+    compact: bool = False
     climate_source_summary: dict[str, object] = Field(default_factory=dict)
+    metric_provenance: dict[str, dict[str, object]] | None = None
     cell_features: list[UrbanClimateCellFeatures] = Field(default_factory=list)
+    compact_cells: list[UrbanClimateCompactCell] | None = None
     warnings: list[str] = Field(default_factory=list)
     data_quality: str
     generation_time_ms: float | None = None
