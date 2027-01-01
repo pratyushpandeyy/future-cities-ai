@@ -666,3 +666,6 @@ The long-term vision is to build a scalable geospatial intelligence platform tha
 
 **Future Cities AI**  
 *Mapping urban climate vulnerability. Understanding why places differ. Supporting better adaptation decisions.*
+
+
+**Latest Work**
