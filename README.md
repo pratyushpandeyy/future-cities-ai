@@ -669,3 +669,4 @@ The long-term vision is to build a scalable geospatial intelligence platform tha
 
 
 **Latest Work**
+1) UI Done
